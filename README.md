@@ -103,8 +103,9 @@ let report = blitz_reader::localize_images(
 ## 已知限制
 
 - **不执行 JavaScript**。正文靠客户端渲染的页面（部分 SPA、需登录的站点）
-  抓不到。Blitz 有实验性的 `blitz-vibey-script`（Boa 引擎）可以跑页面 JS，
-  但执行不可信脚本的安全与体积代价需要单独评估，未默认开启。
+  抓不到。`blitz-vibey-script`（Boa 引擎）已实测评估：能跑 Preact/React，
+  但缺 localStorage/performance/XHR 等 API、增量约 +14MB 且是 git 依赖，
+  暂不接入，结论与数字见 `docs/js-evaluation.md`。
 - **Blitz 仍是 beta**（本项目锁定 `=0.3.0-beta.8`）。个别站点的 CSS 会让
   Taffy 布局 panic（实测 github.com）；已用 `catch_unwind` 兜底并降级为
   无外部样式表重试，提取不中断，但几何评分会失效。
