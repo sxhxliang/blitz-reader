@@ -15,6 +15,7 @@ use std::time::Duration;
 
 use url::Url;
 
+use crate::fetch::shared_client;
 use crate::{Article, Error, Options};
 
 #[derive(Debug, Clone)]
@@ -107,13 +108,7 @@ pub async fn localize_images(
     std::fs::create_dir_all(dir)
         .map_err(|e| Error::Network(format!("创建图片目录 {} 失败: {e}", dir.display())))?;
 
-    let client = reqwest::Client::builder()
-        .timeout(localize.timeout)
-        .connect_timeout(Duration::from_secs(10))
-        .user_agent(&options.user_agent)
-        .cookie_store(true)
-        .build()
-        .map_err(|e| Error::Network(e.to_string()))?;
+    let client = shared_client();
 
     let prefix = if link_prefix.is_empty() || link_prefix.ends_with('/') {
         link_prefix.to_string()
@@ -130,6 +125,8 @@ pub async fn localize_images(
         let prefix = prefix.clone();
         let referer = article.source_url.clone();
         let accept_language = options.accept_language.clone();
+        let user_agent = options.user_agent.clone();
+        let timeout = localize.timeout;
         let max_bytes = localize.max_bytes;
         let skip_existing = localize.skip_existing;
         join_set.spawn(async move {
@@ -141,6 +138,8 @@ pub async fn localize_images(
                 &prefix,
                 referer.as_deref(),
                 &accept_language,
+                &user_agent,
+                timeout,
                 max_bytes,
                 skip_existing,
             )
@@ -195,6 +194,8 @@ async fn download_one(
     prefix: &str,
     referer: Option<&str>,
     accept_language: &str,
+    user_agent: &str,
+    timeout: Duration,
     max_bytes: usize,
     skip_existing: bool,
 ) -> Result<LocalizedImage, String> {
@@ -222,6 +223,8 @@ async fn download_one(
 
     let mut request = client
         .get(parsed.clone())
+        .timeout(timeout)
+        .header(reqwest::header::USER_AGENT, user_agent)
         .header(
             reqwest::header::ACCEPT,
             "image/avif,image/webp,image/png,image/jpeg,image/gif,image/svg+xml,*/*;q=0.8",

@@ -21,6 +21,26 @@ use crate::{
 
 const MAX_CSS_BYTES: usize = 3 * 1024 * 1024;
 
+/// Process-wide HTTP client: connection pooling is the whole point.
+/// Building a client per extraction throws away keep-alive, so sequential
+/// crawling paid a fresh TCP+TLS handshake (through a proxy, ~450ms) for
+/// every page — measured 427s vs Lightpanda's 281s for 940 pages, purely
+/// from connection churn. The cookie jar is therefore process-wide too,
+/// like a browser session; per-request timeout/UA still come from
+/// [`Options`].
+pub(crate) fn shared_client() -> reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(10))
+                .cookie_store(true)
+                .build()
+                .expect("reqwest client with rustls should build")
+        })
+        .clone()
+}
+
 /// Download `url` and extract its article. Must be called inside a Tokio
 /// runtime (the stylesheet provider spawns tasks).
 pub async fn extract_url(url: &str, options: &Options) -> Result<Article, Error> {
@@ -29,15 +49,7 @@ pub async fn extract_url(url: &str, options: &Options) -> Result<Article, Error>
         return Err(Error::InvalidUrl(url.to_string()));
     }
 
-    let client = reqwest::Client::builder()
-        .timeout(options.timeout)
-        .connect_timeout(Duration::from_secs(10))
-        .user_agent(&options.user_agent)
-        // Ephemeral per-extraction cookie jar, like the Blitz browser:
-        // some sites set a cookie and redirect before serving the article.
-        .cookie_store(true)
-        .build()
-        .map_err(|e| Error::Network(e.to_string()))?;
+    let client = shared_client();
 
     // Follow <meta http-equiv="refresh"> redirects (common on static blogs)
     // in addition to HTTP redirects, which reqwest already handles.
@@ -47,6 +59,8 @@ pub async fn extract_url(url: &str, options: &Options) -> Result<Article, Error>
     let (html, final_url) = loop {
         let mut response = client
             .get(current.clone())
+            .timeout(options.timeout)
+            .header(reqwest::header::USER_AGENT, &options.user_agent)
             .header(
                 reqwest::header::ACCEPT,
                 "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",

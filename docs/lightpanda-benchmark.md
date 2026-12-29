@@ -1,0 +1,52 @@
+# Lightpanda 933 页顺序抓取基准对比（2026-12-29）
+
+Lightpanda 官方 Crawler 基准：Go + chromedp 顺序（pool=1）抓
+demo-browser.lightpanda.io/amiibo/ 的 933 页（每页 Navigate 等 load、
+再等 `a[href]` 出现；内容靠 JS fetch JSON 渲染），AWS m5.xlarge 上
+Lightpanda 51.68s / 峰值 27.2MB，Chrome 1 tab 82.83s / 1.3GB。
+
+本机复刻：沙盒（1.5 CPU 配额、走代理出网），Lightpanda 1.0.11
+官方二进制走 CDP 同口径（navigate → load → 等链接，另读渲染后
+`#name` 验证 JS 真跑了）；blitz-reader 用 `examples/crawl_bench.rs`
+进程内顺序 `extract_url`。站点已从 933 页长到 940 页（根页+939），
+以下均为 940 页。本地镜像为同站点文件本机 HTTP 服务（图片改指本地
+1px 图，消除外网噪声）。
+
+## 结果
+
+| 场景 | Lightpanda 1.0.11 | blitz-reader | 内容 |
+|---|---|---|---|
+| 官方（AWS，933 页，顺序） | 51.68s，27.2MB | — | JS 渲染后链接 |
+| 本地镜像 940 页顺序 | 56.72s（60.3ms/页），峰值 RSS 26MB | **1.42s（1.5ms/页）**，峰值 RSS 18MB | LP: 11,235 链接、0 占位；BR: 0 链接、940 占位 |
+| 线上真实站 940 页顺序（沙盒代理） | 281.21s（299ms/页），峰值 RSS 27MB | **99.80s（106ms/页）** | LP: 11,233 链接、0 占位；BR: 10 链接、939 占位 |
+
+## 怎么读这组数字
+
+- **不是同一种工作**。Amiibo 页是 489 字节 JS 壳，正文和链接全靠
+  `load.js` fetch JSON 后填。Lightpanda 跑 V8，拿到真实内容；
+  blitz-reader 不跑 JS，提取的是占位壳（每页约 55 字）。速度差
+  40 倍（本地）/2.8 倍（线上）买的是「不执行页面」。
+  对 SSR 文章站（阮一峰/少数派/微信）blitz-reader 拿到的是真内容；
+  对 CSR 站它拿不到，这是 JS 评估里已知的边界。
+- **Lightpanda 本地 60ms/页是固定成本**：本地镜像无网络噪声仍
+  56.7s，与官方线上 51.68s 同量级，说明其顺序抓取瓶颈在
+  每页导航/CDP/JS 启动的固定开销，不在网络。官方靠 25 进程
+  并行压到 4.81s。
+- **blitz-reader 线上首跑 426.94s（454ms/页）输给 Lightpanda**，
+  原因不在引擎：每次 `extract_url` 新建 reqwest Client，
+  keep-alive 全丢，940 页每页一次经代理的 TCP+TLS 握手。
+  改进程级共享 Client（连接池+cookie jar，超时/UA 改为逐请求）
+  后线上 99.80s、本地 2.31s→1.42s。图片本地化同样改共享。
+  代价：cookie 变进程级会话语义（和浏览器一致）。
+- 内存两者同量级（18–27MB），都远低于 Chrome 的 1.3GB。
+  二进制体积 Lightpanda 75MB，blitz-reader strip 24MB。
+- 成功率：两边 940/940 无失败（blitz-reader 的「成功」是壳提取成功）。
+
+## 复现
+
+```sh
+# URL 清单与镜像脚本在 ~/workspace/lightpanda-bench/
+cargo run --release --example crawl_bench -- urls.txt        # 线上
+cargo run --release --example crawl_bench -- urls-local.txt  # 本地镜像
+PYTHONPATH=pylib python3 cdp_crawl.py urls.txt               # Lightpanda CDP
+```
