@@ -29,8 +29,10 @@
 //!
 //! With the default `fetch` feature, [`extract_url`] downloads the page (and
 //! its stylesheets, so external CSS participates in visibility decisions)
-//! before extracting. JavaScript is not executed: pages whose article only
-//! exists after client-side rendering need a real browser upstream.
+//! before extracting, and [`localize_images`] downloads the article's images
+//! and rewrites the Markdown to local paths. JavaScript is not executed:
+//! pages whose article only exists after client-side rendering need a real
+//! browser upstream.
 
 mod dom;
 mod markdown;
@@ -41,6 +43,10 @@ mod score;
 mod fetch;
 #[cfg(feature = "fetch")]
 pub use fetch::{decode_html, extract_url};
+#[cfg(feature = "fetch")]
+mod images;
+#[cfg(feature = "fetch")]
+pub use images::{LocalizeOptions, LocalizeReport, LocalizedImage, localize_images};
 
 use std::fmt;
 use std::time::Duration;

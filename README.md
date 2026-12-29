@@ -29,6 +29,9 @@ cargo build --release
 # URL -> Markdown 文件（带 YAML front matter）
 ./target/release/blitz-reader https://www.ruanyifeng.com/blog/2025/01/weekly-issue-333.html -o weekly.md
 
+# 图片本地化：下载到 weekly.assets/ 并改写为相对路径（--images-dir 可指定目录）
+./target/release/blitz-reader https://www.ruanyifeng.com/blog/2025/01/weekly-issue-333.html --localize-images -o weekly.md
+
 # 本地 HTML / stdin
 ./target/release/blitz-reader page.html --base https://example.com/ > page.md
 curl -s https://example.com/post | ./target/release/blitz-reader - --base https://example.com/post
@@ -38,7 +41,8 @@ curl -s https://example.com/post | ./target/release/blitz-reader - --base https:
 ```
 
 选项：`--no-frontmatter`、`--no-title`、`--timeout`、`--css-timeout`、
-`--viewport 1280x900`、`--user-agent`。`blitz-reader --help` 看全部。
+`--viewport 1280x900`、`--user-agent`、`--localize-images`、`--images-dir`。
+`blitz-reader --help` 看全部。
 
 ### 库
 
@@ -52,7 +56,16 @@ let article = blitz_reader::extract_html(html, &blitz_reader::Options {
 println!("{}", article.markdown);
 
 // 直接抓 URL（下载页面 + 外部样式表，GBK 等编码自动识别）
-let article = blitz_reader::extract_url("https://example.com/post", &Default::default()).await?;
+let mut article = blitz_reader::extract_url("https://example.com/post", &Default::default()).await?;
+
+// 图片本地化：下载到 post.assets/，Markdown 改写为相对路径
+let report = blitz_reader::localize_images(
+    &mut article,
+    std::path::Path::new("post.assets"),
+    "post.assets/",
+    &Default::default(),
+    &Default::default(),
+).await?;
 ```
 
 `Article` 含标题、作者、摘要、站点、语言、发布时间、canonical、标签、封面图，
@@ -76,6 +89,12 @@ let article = blitz_reader::extract_url("https://example.com/post", &Default::de
   等伪链接剥掉只留文字，页内锚点保留 `#fragment`（脚注引用可用）。
 - **公式**：KaTeX / MathJax 的 TeX 注解还原为 `$…$` / `$$…$$`。
 - **中文排版**：去掉 HTML 换行在汉字间引入的空格和标点前空格。
+- **图片本地化**：`--localize-images` 把正文图片和封面下载到
+  `<文档名>.assets/` 并改写为相对路径（`--images-dir` 可指定目录，
+  引用路径自动算相对位置）。8 路并发、带原文 Referer 过防盗链、
+  按文件魔数校验格式（.jpg 地址实际是 WebP 也能纠正、防盗链 HTML 页判失败）、
+  文件名带 URL 哈希（重跑复用已有文件）；单张失败保留远程链接并报告，
+  不拖垮整篇。
 - **抓取**：HTTP 重定向 + `<meta refresh>` 跳转、超时、10MB 上限、
   BOM / Content-Type / `<meta charset>` 编码嗅探（GBK 页面不乱码）。
   子资源只抓样式表（带超时和 3MB 上限），图片/字体/iframe 不下载——
@@ -93,17 +112,16 @@ let article = blitz_reader::extract_url("https://example.com/post", &Default::de
   这类页面没有单一「正文」，属预期行为。
 - 抓取层不拦截内网地址（本地 CLI 读内网页面是正当用途）。
   若把 `extract_url` 放到服务端供他人调用，须自行加 SSRF 防护。
-- 图片只保留远程 URL，不下载到本地。若要做离线文档包，
-  用 `Article.images` 列表自行下载并改写链接。
 
 ## 实测样本
 
 `samples/`（本地生成、未入库）下是真实站点输出：Wikipedia（信息框表格、脚注）、MDN（文档站）、
-Rust Blog（代码块）、阮一峰周刊（50 张图）、少数派、V2EX、docs.rs、GitHub 仓库页。
+Rust Blog（代码块）、阮一峰周刊（50 张图）、少数派、V2EX、docs.rs、GitHub 仓库页；
+`samples/localized/` 是图片本地化后的版本（阮一峰 50 张图全部落盘、引用逐一核对存在）。
 
 ## 测试
 
 ```bash
-cargo test            # 9 个提取/转换/编码测试
+cargo test            # 提取/转换/编码/图片本地化测试
 cargo clippy --all-targets
 ```
