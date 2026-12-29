@@ -97,7 +97,7 @@ impl Default for Options {
             viewport: (1280, 900),
             front_matter: false,
             include_title_heading: true,
-            timeout: Duration::from_secs(20),
+            timeout: Duration::from_secs(30),
             stylesheet_timeout: Duration::from_secs(6),
             max_bytes: 10 * 1024 * 1024,
             user_agent: "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
@@ -295,10 +295,26 @@ fn finish_with_ctx(
     let mut converter = markdown::Converter::new(&ctx);
     let mut body_md = converter.convert_roots(&roots);
     log_timing("convert", started.elapsed());
+    let mut text_length = body_md.chars().filter(|c| !c.is_whitespace()).count();
+
+    // Hidden-until-JS fallback: if almost nothing was visible, retry
+    // treating visibility/opacity-hidden subtrees as content (WeChat
+    // articles ship the body that way). display:none still prunes.
+    if text_length < 200 {
+        ctx.set_reveal_hidden(true);
+        let roots = score::select_content_roots(&ctx, body);
+        let mut retry = markdown::Converter::new(&ctx);
+        let retry_md = retry.convert_roots(&roots);
+        let retry_length = retry_md.chars().filter(|c| !c.is_whitespace()).count();
+        if retry_length > text_length {
+            body_md = retry_md;
+            converter = retry;
+            text_length = retry_length;
+        }
+    }
     if body_md.trim().is_empty() {
         return Err(Error::NoContent);
     }
-    let text_length = body_md.chars().filter(|c| !c.is_whitespace()).count();
 
     // Title heading, unless the body already opens with it.
     if options.include_title_heading

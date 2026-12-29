@@ -4,7 +4,7 @@
 //! computed styles and layout produced by `resolve` stay valid for the whole
 //! conversion.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use blitz_dom::{BaseDocument, Node, NodeData, NodeId};
@@ -16,6 +16,13 @@ pub struct Ctx {
     pub doc: BaseDocument,
     pub base: Option<Url>,
     hidden: RefCell<HashMap<NodeId, bool>>,
+    /// When set, `visibility: hidden` / `opacity: 0` no longer count as
+    /// hidden (display:none still does). Some sites — WeChat articles are
+    /// the classic case — ship the article body with
+    /// `style="visibility:hidden;opacity:0"` and reveal it from JS, which
+    /// we do not run. Extraction retries with this on when the first pass
+    /// finds almost no text.
+    reveal_hidden: Cell<bool>,
 }
 
 impl Ctx {
@@ -24,7 +31,13 @@ impl Ctx {
             doc,
             base,
             hidden: RefCell::new(HashMap::new()),
+            reveal_hidden: Cell::new(false),
         }
+    }
+
+    pub fn set_reveal_hidden(&self, reveal: bool) {
+        self.reveal_hidden.set(reveal);
+        self.hidden.borrow_mut().clear();
     }
 
     pub fn into_doc(self) -> BaseDocument {
@@ -126,12 +139,14 @@ impl Ctx {
         }
         // Inline style fast path, also covers the case where style resolution
         // was blocked by a stylesheet that never arrived.
+        let reveal = self.reveal_hidden.get();
         if let Some(style) = self.attr(id, "style") {
             let s = style.replace(' ', "").to_ascii_lowercase();
             if s.contains("display:none")
-                || s.contains("visibility:hidden")
-                || s.contains("opacity:0;")
-                || s.ends_with("opacity:0")
+                || (!reveal
+                    && (s.contains("visibility:hidden")
+                        || s.contains("opacity:0;")
+                        || s.ends_with("opacity:0")))
             {
                 return true;
             }
@@ -140,14 +155,16 @@ impl Ctx {
         if display == "none" {
             return true;
         }
-        let visibility = self.doc.resolved_style_value(id, "visibility");
-        if visibility == "hidden" || visibility == "collapse" {
-            return true;
-        }
-        if let Ok(opacity) = self.doc.resolved_style_value(id, "opacity").parse::<f32>()
-            && opacity <= 0.0
-        {
-            return true;
+        if !reveal {
+            let visibility = self.doc.resolved_style_value(id, "visibility");
+            if visibility == "hidden" || visibility == "collapse" {
+                return true;
+            }
+            if let Ok(opacity) = self.doc.resolved_style_value(id, "opacity").parse::<f32>()
+                && opacity <= 0.0
+            {
+                return true;
+            }
         }
         false
     }

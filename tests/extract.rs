@@ -264,3 +264,30 @@ fn gbk_decoding() {
     let text = blitz_reader::decode_html(&bytes, "text/html; charset=gb18030");
     assert!(text.contains("中文标题"), "{text}");
 }
+
+#[test]
+fn hidden_until_js_body_is_recovered() {
+    // WeChat-style: article body shipped visibility:hidden/opacity:0 and
+    // revealed by JS we do not run. First pass finds ~nothing, retry
+    // reveals it. display:none chrome must stay pruned.
+    let paragraph = "这是一段足够长的正文内容，用来让评分器确认这里是文章主体而不是导航或者页脚之类的样板文字。";
+    let html = format!(
+        r#"<!DOCTYPE html><html><head><title>隐藏正文测试</title></head><body>
+        <div id="js_content" class="rich_media_content" style="visibility: hidden; opacity: 0;">
+        <p>{paragraph}</p><p>{paragraph}</p><p>{paragraph}</p>
+        </div>
+        <div style="display:none"><p>模板里的隐藏文字不应该出现，长度也足够长足够长足够长足够长。</p></div>
+        </body></html>"#
+    );
+    let article = extract_html(&html, &opts()).unwrap();
+    assert!(
+        article.markdown.contains("足够长的正文内容"),
+        "{}",
+        article.markdown
+    );
+    assert!(
+        !article.markdown.contains("模板里的隐藏文字"),
+        "{}",
+        article.markdown
+    );
+}
