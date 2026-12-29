@@ -207,6 +207,12 @@ pub fn extract_html(html: &str, options: &Options) -> Result<Article, Error> {
     if options.javascript == JsMode::Always {
         return js::extract_html_js(html, options, None);
     }
+    // CSR shell fast path: scripts present and almost no visible text,
+    // the no-JS pass can only produce a placeholder, skip it.
+    #[cfg(feature = "js")]
+    if options.javascript == JsMode::Auto && looks_like_csr_shell(html) {
+        return js::extract_html_js(html, options, None);
+    }
     let article = extract_html_no_js(html, options);
     #[cfg(feature = "js")]
     if options.javascript == JsMode::Auto
@@ -443,4 +449,39 @@ fn front_matter(meta: &metadata::Metadata, source_url: Option<&str>) -> String {
     }
     out.push_str("---\n\n");
     out
+}
+
+/// Cheap CSR-shell heuristic: has scripts and under ~200 chars of
+/// text outside script/style. Lets Auto mode skip the no-JS pass.
+#[cfg(feature = "js")]
+pub(crate) fn looks_like_csr_shell(html: &str) -> bool {
+    let lower = html.to_ascii_lowercase();
+    if !lower.contains("<script") {
+        return false;
+    }
+    let mut text = 0usize;
+    let mut rest = lower.as_str();
+    loop {
+        let Some(open) = rest.find('<') else {
+            text += rest.trim().chars().count();
+            break;
+        };
+        text += rest[..open].trim().chars().count();
+        if text >= 200 {
+            return false;
+        }
+        let Some(close) = rest[open..].find('>') else {
+            break;
+        };
+        let tag = &rest[open + 1..open + close];
+        rest = &rest[open + close + 1..];
+        for skip in ["script", "style"] {
+            if tag.starts_with(skip)
+                && let Some(end) = rest.find(&format!("</{skip}"))
+            {
+                rest = &rest[end..];
+            }
+        }
+    }
+    text < 200
 }

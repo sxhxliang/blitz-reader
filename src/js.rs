@@ -35,55 +35,7 @@ const VIRTUAL_BUDGET: Duration = Duration::from_secs(10);
 /// does not provide yet (measured: angular.dev dies on `performance`,
 /// many sites on `localStorage`). In-memory/no-op semantics are enough
 /// for extraction; they are installed only if missing.
-const PRELUDE: &str = r#"
-(function () {
-  function memStorage() {
-    var m = {};
-    return {
-      getItem: function (k) { return Object.prototype.hasOwnProperty.call(m, k) ? m[k] : null; },
-      setItem: function (k, v) { m[k] = String(v); },
-      removeItem: function (k) { delete m[k]; },
-      clear: function () { m = {}; },
-      key: function (i) { return Object.keys(m)[i] || null; },
-      get length() { return Object.keys(m).length; }
-    };
-  }
-  if (typeof localStorage === "undefined") globalThis.localStorage = memStorage();
-  if (typeof sessionStorage === "undefined") globalThis.sessionStorage = memStorage();
-  if (typeof performance === "undefined") {
-    var t0 = Date.now();
-    globalThis.performance = { now: function () { return Date.now() - t0; }, timeOrigin: t0 };
-  }
-  if (typeof matchMedia === "undefined") {
-    globalThis.matchMedia = function (q) {
-      return { matches: false, media: q, addEventListener: function () {},
-               removeEventListener: function () {}, addListener: function () {},
-               removeListener: function () {}, dispatchEvent: function () { return false; } };
-    };
-  }
-  ["IntersectionObserver", "MutationObserver", "ResizeObserver"].forEach(function (name) {
-    if (typeof globalThis[name] === "undefined") {
-      globalThis[name] = function () {
-        return { observe: function () {}, unobserve: function () {},
-                 disconnect: function () {}, takeRecords: function () { return []; } };
-      };
-    }
-  });
-  if (typeof requestAnimationFrame === "undefined") {
-    globalThis.requestAnimationFrame = function (cb) {
-      return setTimeout(function () { cb(performance.now()); }, 16);
-    };
-    globalThis.cancelAnimationFrame = function (id) { clearTimeout(id); };
-  }
-  if (typeof scrollTo === "undefined") globalThis.scrollTo = function () {};
-  if (typeof Worker === "undefined") {
-    globalThis.Worker = function () {
-      return { postMessage: function () {}, terminate: function () {},
-               addEventListener: function () {}, removeEventListener: function () {} };
-    };
-  }
-})();
-"#;
+const PRELUDE: &str = r#"(function(){function S(){var m={};return{getItem:function(k){return k in m?m[k]:null},setItem:function(k,v){m[k]=String(v)},removeItem:function(k){delete m[k]},clear:function(){m={}},key:function(i){return Object.keys(m)[i]||null},get length(){return Object.keys(m).length}}}var g=globalThis;if(!g.localStorage)g.localStorage=S();if(!g.sessionStorage)g.sessionStorage=S();if(!g.performance){var t=Date.now();g.performance={now:function(){return Date.now()-t},timeOrigin:t}}if(!g.matchMedia)g.matchMedia=function(q){return{matches:false,media:q,addEventListener:function(){},removeEventListener:function(){},addListener:function(){},removeListener:function(){},dispatchEvent:function(){return false}}};["IntersectionObserver","MutationObserver","ResizeObserver"].forEach(function(n){if(!g[n])g[n]=function(){return{observe:function(){},unobserve:function(){},disconnect:function(){},takeRecords:function(){return[]}}}});if(!g.requestAnimationFrame){g.requestAnimationFrame=function(cb){return setTimeout(function(){cb(performance.now())},16)};g.cancelAnimationFrame=function(id){clearTimeout(id)}}if(!g.scrollTo)g.scrollTo=function(){};if(!g.Worker)g.Worker=function(){return{postMessage:function(){},terminate:function(){},addEventListener:function(){},removeEventListener:function(){}}}})();"#;
 
 /// Synchronous fetcher for external scripts, module imports and page
 /// `fetch()`: prefetched sources first, then live HTTP through the
@@ -263,6 +215,13 @@ pub async fn extract_downloaded_js(
         if !matches!(url.scheme(), "http" | "https") {
             continue;
         }
+        if let Some(code) = script_cache_get(url.as_str()) {
+            total_bytes += code.len();
+            if total_bytes <= MAX_TOTAL_SCRIPT_BYTES {
+                prefetched.insert(url.to_string(), code);
+            }
+            continue;
+        }
         let client = client.clone();
         let user_agent = options.user_agent.clone();
         let timeout = options.timeout;
@@ -289,6 +248,7 @@ pub async fn extract_downloaded_js(
     }
     while let Some(joined) = join_set.join_next().await {
         if let Ok(Some((url, code))) = joined {
+            script_cache_put(&url, &code);
             total_bytes += code.len();
             if total_bytes <= MAX_TOTAL_SCRIPT_BYTES {
                 prefetched.insert(url, code);
@@ -329,4 +289,31 @@ pub async fn extract_downloaded_js(
         options,
         Some(final_url.to_string()),
     )
+}
+
+/// Process-level external-script cache (60s TTL, bounded): repeated
+/// imports from the same site reuse framework bundles instead of
+/// refetching them per page.
+fn script_cache() -> &'static std::sync::Mutex<HashMap<String, (Instant, String)>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, (Instant, String)>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn script_cache_get(url: &str) -> Option<String> {
+    let cache = script_cache().lock().ok()?;
+    let (at, code) = cache.get(url)?;
+    (at.elapsed() < Duration::from_secs(60)).then(|| code.clone())
+}
+
+fn script_cache_put(url: &str, code: &str) {
+    if let Ok(mut cache) = script_cache().lock() {
+        if cache.len() >= 128 {
+            cache.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(60));
+            if cache.len() >= 128 {
+                cache.clear();
+            }
+        }
+        cache.insert(url.to_string(), (Instant::now(), code.to_string()));
+    }
 }

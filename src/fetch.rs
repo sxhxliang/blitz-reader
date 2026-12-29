@@ -141,6 +141,10 @@ pub async fn extract_url(url: &str, options: &Options) -> Result<Article, Error>
     if options.javascript == crate::JsMode::Always {
         return crate::js::extract_downloaded_js(&html, &base, &final_url, options, &client).await;
     }
+    #[cfg(feature = "js")]
+    if options.javascript == crate::JsMode::Auto && crate::looks_like_csr_shell(&html) {
+        return crate::js::extract_downloaded_js(&html, &base, &final_url, options, &client).await;
+    }
     let article = extract_downloaded_no_js(&html, &base, &final_url, options, client.clone()).await;
     #[cfg(feature = "js")]
     if options.javascript == crate::JsMode::Auto

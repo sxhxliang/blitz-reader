@@ -82,3 +82,13 @@ URLSearchParams 改为懒全局 getter，首次访问才解析执行。运行时
 创建 38ms→9.9ms/页，940 页顺序 44.72s→17.21s（18.3ms/页），
 两线程 12.37s。对照 Blood 6.85s（7.3ms/页）、Lightpanda 56.39s
 （60ms/页）：与 Blood 的差距收窄到 2.5 倍。
+
+第二轮优化（同日）：interfaces/style/DOMException/CSS.escape 也改
+懒绑定（classList/dataset 用自替换 stub 触发），Boa 关默认
+features（去掉 Temporal/Float16/xsum），CSR 壳跳过无 JS 首遍，
+外部脚本进程级缓存 60s，prelude 与 fetch chunk 精简。940 页
+顺序 17.21s→12.32s（13.1ms/页），两线程 9.86s。剩余构成约：
+下载 1.1ms、运行时创建 3.5ms、JS 执行+pump 8ms（Boa 解释
+load.js、fetch JSON、DOM 渲染）、提取 0.3ms。顺序档与 Blood
+7.3ms/页差 1.8 倍，差距在 Boa 解释执行本身；吞吐档两线程
+10.5ms/页。

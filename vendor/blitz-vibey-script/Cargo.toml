@@ -18,7 +18,7 @@ blitz-traits = { git = "https://github.com/DioxusLabs/blitz", rev = "5a130bcb418
 
 # Boa (JavaScript engine), DioxusLabs fork as pinned upstream.
 # `annex-b` enables the Annex B (web-compatibility) ECMAScript features.
-boa_engine = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "781f6b1329e340febcc1ef38e760e717b3f322cd", features = ["annex-b"] }
+boa_engine = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "781f6b1329e340febcc1ef38e760e717b3f322cd", default-features = false, features = ["annex-b"] }
 boa_runtime = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "781f6b1329e340febcc1ef38e760e717b3f322cd" }
 boa_gc = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "781f6b1329e340febcc1ef38e760e717b3f322cd" }
 

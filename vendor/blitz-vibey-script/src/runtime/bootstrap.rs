@@ -53,6 +53,74 @@ pub(super) const LAZY_CHUNKS: &[(&str, &[&str])] = &[
         &["fetch", "Headers", "Response"],
     ),
     (
+        concat!(
+            "(function () {\n",
+            include_str!("bootstrap/interfaces.js"),
+            "\n",
+            include_str!("bootstrap/node_constants.js"),
+            "\n})();\n"
+        ),
+        &[
+            "Node",
+            "Document",
+            "HTMLDocument",
+            "Window",
+            "Element",
+            "HTMLElement",
+            "EventTarget",
+            "CharacterData",
+            "Text",
+            "Comment",
+            "DocumentFragment",
+            "HTMLInputElement",
+            "HTMLTextAreaElement",
+            "HTMLSelectElement",
+            "HTMLButtonElement",
+            "HTMLAnchorElement",
+            "HTMLIFrameElement",
+            "HTMLImageElement",
+            "SVGElement",
+            "Event",
+            "CustomEvent",
+            "UIEvent",
+            "MouseEvent",
+            "PointerEvent",
+            "KeyboardEvent",
+            "InputEvent",
+            "CompositionEvent",
+            "FocusEvent",
+            "SubmitEvent",
+            "AnimationEvent",
+            "TransitionEvent",
+            "ClipboardEvent",
+            "DataTransfer",
+        ],
+    ),
+    (
+        concat!(
+            "(function () {\n",
+            include_str!("bootstrap/style.js"),
+            "\n})();\n"
+        ),
+        &["__blitz_wrap_style"],
+    ),
+    (
+        concat!(
+            "(function () {\n",
+            include_str!("bootstrap/dom_exception.js"),
+            "\n})();\n"
+        ),
+        &["DOMException"],
+    ),
+    (
+        concat!(
+            "(function () {\n",
+            include_str!("bootstrap/css.js"),
+            "\n})();\n"
+        ),
+        &["__blitz_css_escape_chunk"],
+    ),
+    (
         include_str!("../geometry.js"),
         &[
             "DOMPoint",
@@ -82,6 +150,17 @@ pub(super) const LAZY_INSTALL_JS: &str = r#"
      "MediaList","__blitz_style_sheets","__blitz_sheet_for_node"],
     ["URLSearchParams"],
     ["fetch","Headers","Response"],
+    ["Node","Document","HTMLDocument","Window","Element","HTMLElement",
+     "EventTarget","CharacterData","Text","Comment","DocumentFragment",
+     "HTMLInputElement","HTMLTextAreaElement","HTMLSelectElement",
+     "HTMLButtonElement","HTMLAnchorElement","HTMLIFrameElement",
+     "HTMLImageElement","SVGElement","Event","CustomEvent","UIEvent",
+     "MouseEvent","PointerEvent","KeyboardEvent","InputEvent",
+     "CompositionEvent","FocusEvent","SubmitEvent","AnimationEvent",
+     "TransitionEvent","ClipboardEvent","DataTransfer"],
+    ["__blitz_wrap_style"],
+    ["DOMException"],
+    ["__blitz_css_escape_chunk"],
     ["DOMPoint","DOMPointReadOnly","DOMRect","DOMRectReadOnly","DOMRectList",
      "DOMQuad","DOMMatrix","DOMMatrixReadOnly","SVGPoint","SVGRect",
      "SVGMatrix","WebKitCSSMatrix","MessageChannel","MessagePort"]
@@ -112,21 +191,45 @@ pub(super) const LAZY_INSTALL_JS: &str = r#"
 // order, and short-circuiting on errors. The stylesheet chunk is lazy
 // (see LAZY_CHUNKS above).
 pub(super) const BOOTSTRAP_JS: &str = concat!(
-    "\n(function () {\n",
+    "
+(function () {
+",
     include_str!("bootstrap/window.js"),
-    "\n",
-    include_str!("bootstrap/dom_exception.js"),
-    "\n",
-    include_str!("bootstrap/style.js"),
-    "\n",
-    include_str!("bootstrap/interfaces.js"),
-    "\n",
-    include_str!("bootstrap/css.js"),
-    "\n",
+    "
+",
     include_str!("bootstrap/fonts.js"),
-    "\n",
-    include_str!("bootstrap/node_constants.js"),
-    "})();\n",
+    "
+",
+    // classList/dataset live in the lazy interfaces chunk; install
+    // self-replacing stubs so first property access loads it.
+    r#"
+    if (document.documentElement) {
+      var __elementProto = Object.getPrototypeOf(document.documentElement);
+      ["classList", "dataset"].forEach(function (name) {
+        Object.defineProperty(__elementProto, name, {
+          configurable: true,
+          get: function () {
+            delete __elementProto.classList;
+            delete __elementProto.dataset;
+            __blitz_load_lazy_chunk(3);
+            return this[name];
+          }
+        });
+      });
+    }
+    if (typeof CSS === "object" && typeof CSS.escape !== "function") {
+      Object.defineProperty(CSS, "escape", {
+        configurable: true,
+        get: function () {
+          delete CSS.escape;
+          __blitz_load_lazy_chunk(6);
+          return CSS.escape;
+        }
+      });
+    }
+    "#,
+    "})();
+",
 );
 
 pub(super) fn register_globals(ctx: &DomCtx, base_url: Option<&Url>, context: &mut Context) {
