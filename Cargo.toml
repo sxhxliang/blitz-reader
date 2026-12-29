@@ -1,0 +1,39 @@
+[package]
+name = "blitz-reader"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+license = "MIT OR Apache-2.0"
+description = "Extract the main article content of a web page as Markdown, using the Blitz HTML/CSS engine for parsing, style resolution and layout"
+
+[lib]
+name = "blitz_reader"
+path = "src/lib.rs"
+
+[[bin]]
+name = "blitz-reader"
+path = "src/main.rs"
+required-features = ["fetch"]
+
+[features]
+default = ["fetch"]
+# Fetch pages (and their stylesheets) over HTTP(S). Without this feature the
+# crate only converts HTML you hand it, which is the right shape for embedding
+# in an app that already has its own networking / cookie handling.
+fetch = ["dep:reqwest", "dep:tokio", "dep:encoding_rs"]
+
+[dependencies]
+# Blitz is still beta; pin the exact release this code was verified against.
+# Only the DOM + HTML parser are used: no renderer, no shell/windowing.
+blitz-dom = { version = "=0.3.0-beta.8", default-features = false, features = ["system-fonts", "complex-scripts"] }
+blitz-html = { version = "=0.3.0-beta.8", default-features = false }
+blitz-traits = { version = "=0.3.0-beta.8", default-features = false }
+url = "2.5"
+serde_json = "1"
+
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "brotli", "deflate"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"], optional = true }
+encoding_rs = { version = "0.8", optional = true }
+
+[profile.dev]
+debug = 0

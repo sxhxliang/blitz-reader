@@ -1,0 +1,318 @@
+//! Extract the main article content of a web page and convert it to Markdown.
+//!
+//! The page is parsed, styled and laid out by [Blitz](https://github.com/DioxusLabs/blitz)
+//! (`blitz-dom` + `blitz-html`, no renderer and no window), so extraction can
+//! use signals a plain HTML parser does not have:
+//!
+//! * computed `display` / `visibility` / `opacity` — hidden subtrees are
+//!   dropped even when the hiding rule lives in an external stylesheet;
+//! * laid-out geometry — a 180px column scores as a sidebar whatever its
+//!   class name is, a 700px column scores as an article.
+//!
+//! On top of that sits a Readability-style scoring pass (text blocks vote for
+//! their ancestors, link density and boilerplate class names penalise) and a
+//! DOM-to-Markdown converter covering headings, nested/task lists,
+//! blockquotes, fenced code with language, GFM tables with
+//! colspan/rowspan/alignment, figures, lazy-loaded and responsive images,
+//! linked images, video/audio/iframe embeds and KaTeX/MathJax math.
+//!
+//! # Example
+//!
+//! ```no_run
+//! let article = blitz_reader::extract_html(
+//!     "<html><body><nav>menu</nav><article><h1>Hi</h1><p>...</p></article></body></html>",
+//!     &blitz_reader::Options::default(),
+//! )?;
+//! println!("{}", article.markdown);
+//! # Ok::<(), blitz_reader::Error>(())
+//! ```
+//!
+//! With the default `fetch` feature, [`extract_url`] downloads the page (and
+//! its stylesheets, so external CSS participates in visibility decisions)
+//! before extracting. JavaScript is not executed: pages whose article only
+//! exists after client-side rendering need a real browser upstream.
+
+mod dom;
+mod markdown;
+mod metadata;
+mod score;
+
+#[cfg(feature = "fetch")]
+mod fetch;
+#[cfg(feature = "fetch")]
+pub use fetch::{decode_html, extract_url};
+
+use std::fmt;
+use std::time::Duration;
+
+use blitz_dom::DocumentConfig;
+use blitz_html::HtmlDocument;
+use blitz_traits::shell::{ColorScheme, Viewport};
+use url::Url;
+
+use dom::Ctx;
+
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// Base URL for resolving relative links/images. For [`extract_url`] this
+    /// defaults to the final URL after redirects; a `<base href>` in the page
+    /// overrides it either way.
+    pub base_url: Option<String>,
+    /// Viewport used for style resolution and layout. Media queries and
+    /// geometry-based scoring see this size; 1280x900 is a desktop article.
+    pub viewport: (u32, u32),
+    /// Prepend YAML front matter (title/author/date/source/tags/...).
+    pub front_matter: bool,
+    /// Prepend `# title` when the article body does not already start with it.
+    pub include_title_heading: bool,
+    /// Network timeout for the page itself (`fetch` feature).
+    pub timeout: Duration,
+    /// How long to wait for external stylesheets before extracting with
+    /// whatever has arrived (`fetch` feature).
+    pub stylesheet_timeout: Duration,
+    /// Maximum page size in bytes (`fetch` feature).
+    pub max_bytes: usize,
+    pub user_agent: String,
+    pub accept_language: String,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            base_url: None,
+            viewport: (1280, 900),
+            front_matter: false,
+            include_title_heading: true,
+            timeout: Duration::from_secs(20),
+            stylesheet_timeout: Duration::from_secs(6),
+            max_bytes: 10 * 1024 * 1024,
+            user_agent: "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
+                .to_string(),
+            accept_language: "zh-CN,zh;q=0.9,en;q=0.8".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Article {
+    pub title: Option<String>,
+    pub byline: Option<String>,
+    pub excerpt: Option<String>,
+    pub site_name: Option<String>,
+    pub lang: Option<String>,
+    pub published_at: Option<String>,
+    /// The URL the page was fetched from (after redirects), if known.
+    pub source_url: Option<String>,
+    pub canonical_url: Option<String>,
+    pub tags: Vec<String>,
+    pub cover_image: Option<String>,
+    /// The converted Markdown document.
+    pub markdown: String,
+    /// Character count of the extracted body text (front matter excluded).
+    pub text_length: usize,
+    /// Image URLs referenced by the Markdown, in document order.
+    pub images: Vec<String>,
+    /// Link targets referenced by the Markdown, in document order.
+    pub links: Vec<String>,
+}
+
+#[derive(Debug)]
+pub enum Error {
+    InvalidUrl(String),
+    /// HTTP error status, with the final URL.
+    Http {
+        status: u16,
+        url: String,
+    },
+    /// The response was not an HTML document.
+    NotHtml {
+        content_type: String,
+        url: String,
+    },
+    TooLarge {
+        limit: usize,
+        url: String,
+    },
+    Network(String),
+    NoContent,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::InvalidUrl(u) => write!(f, "invalid URL: {u}"),
+            Error::Http { status, url } => write!(f, "HTTP {status} for {url}"),
+            Error::NotHtml { content_type, url } => {
+                write!(f, "not an HTML document ({content_type}): {url}")
+            }
+            Error::TooLarge { limit, url } => {
+                write!(f, "page larger than {limit} bytes: {url}")
+            }
+            Error::Network(e) => write!(f, "network error: {e}"),
+            Error::NoContent => write!(f, "no extractable content in page"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Extract from an HTML string. External stylesheets are not fetched in this
+/// mode (inline `<style>` still applies); use [`extract_url`] for live pages.
+pub fn extract_html(html: &str, options: &Options) -> Result<Article, Error> {
+    let base = options.base_url.as_deref().and_then(|u| Url::parse(u).ok());
+    let config = document_config(options, base.as_ref(), None);
+    let mut doc = HtmlDocument::from_html(html, config).into_inner();
+    resolve_catching_panics(&mut doc);
+    finish(doc, base, options, options.base_url.clone())
+}
+
+/// Style/layout resolution can panic inside Blitz/Taffy on some real-world
+/// CSS (observed on github.com). Extraction only reads the DOM afterwards,
+/// so a layout panic degrades geometry scoring instead of failing the page.
+pub(crate) fn resolve_catching_panics(doc: &mut blitz_dom::BaseDocument) -> bool {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        doc.resolve_at_frame_time();
+    }))
+    .is_ok()
+}
+
+pub(crate) fn document_config(
+    options: &Options,
+    base: Option<&Url>,
+    net_provider: Option<std::sync::Arc<dyn blitz_traits::net::NetProvider>>,
+) -> DocumentConfig {
+    DocumentConfig {
+        viewport: Some(Viewport::new(
+            options.viewport.0,
+            options.viewport.1,
+            1.0,
+            ColorScheme::Light,
+        )),
+        base_url: base.map(|u| u.to_string()),
+        net_provider,
+        html_parser_provider: Some(std::sync::Arc::new(blitz_html::HtmlProvider)),
+        ..Default::default()
+    }
+}
+
+pub(crate) fn finish(
+    doc: blitz_dom::BaseDocument,
+    base: Option<Url>,
+    options: &Options,
+    source_url: Option<String>,
+) -> Result<Article, Error> {
+    // A <base href> in the page wins over the fetch URL.
+    let mut base = base;
+    {
+        let probe = Ctx::new(doc, base.clone());
+        if let Some(base_el) = probe.find_first(probe.doc.root_node().id, "base")
+            && let Some(href) = probe.attr(base_el, "href")
+        {
+            let resolved = match &base {
+                Some(b) => b.join(&href).ok(),
+                None => Url::parse(&href).ok(),
+            };
+            if resolved.is_some() {
+                base = resolved;
+            }
+        }
+        finish_with_ctx(Ctx::new(probe.into_doc(), base), options, source_url)
+    }
+}
+
+fn finish_with_ctx(
+    ctx: Ctx,
+    options: &Options,
+    source_url: Option<String>,
+) -> Result<Article, Error> {
+    let body = ctx.body().ok_or(Error::NoContent)?;
+    let meta = metadata::extract(&ctx, body);
+    let roots = score::select_content_roots(&ctx, body);
+
+    let mut converter = markdown::Converter::new(&ctx);
+    let mut body_md = converter.convert_roots(&roots);
+    if body_md.trim().is_empty() {
+        return Err(Error::NoContent);
+    }
+    let text_length = body_md.chars().filter(|c| !c.is_whitespace()).count();
+
+    // Title heading, unless the body already opens with it.
+    if options.include_title_heading
+        && let Some(title) = &meta.title
+    {
+        let first_heading = body_md
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or_default();
+        let normalise = |s: &str| {
+            s.trim_start_matches('#')
+                .chars()
+                .filter(|c| !matches!(c, '`' | '*' | '_'))
+                .collect::<String>()
+                .trim()
+                .to_lowercase()
+        };
+        let already =
+            first_heading.starts_with('#') && normalise(first_heading) == normalise(title);
+        if !already {
+            body_md = format!("# {title}\n\n{body_md}");
+        }
+    }
+
+    let markdown = if options.front_matter {
+        format!("{}{}", front_matter(&meta, source_url.as_deref()), body_md)
+    } else {
+        body_md
+    };
+
+    Ok(Article {
+        title: meta.title,
+        byline: meta.byline,
+        excerpt: meta.excerpt,
+        site_name: meta.site_name,
+        lang: meta.lang,
+        published_at: meta.published_at,
+        source_url,
+        canonical_url: meta.canonical_url,
+        tags: meta.tags,
+        cover_image: meta.cover_image,
+        markdown,
+        text_length,
+        images: converter.images,
+        links: converter.links,
+    })
+}
+
+fn yaml_string(s: &str) -> String {
+    // JSON string syntax is valid YAML double-quoted scalar syntax for the
+    // values we emit (no raw control characters survive serde_json escaping).
+    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string())
+}
+
+fn front_matter(meta: &metadata::Metadata, source_url: Option<&str>) -> String {
+    let mut out = String::from("---\n");
+    let mut field = |key: &str, value: &Option<String>| {
+        if let Some(value) = value
+            && !value.trim().is_empty()
+        {
+            out.push_str(&format!("{key}: {}\n", yaml_string(value.trim())));
+        }
+    };
+    field("title", &meta.title);
+    field("author", &meta.byline);
+    field("date", &meta.published_at);
+    field("source", &source_url.map(|s| s.to_string()));
+    field("canonical", &meta.canonical_url);
+    field("site", &meta.site_name);
+    field("lang", &meta.lang);
+    field("description", &meta.excerpt);
+    field("cover", &meta.cover_image);
+    if !meta.tags.is_empty() {
+        out.push_str("tags:\n");
+        for tag in &meta.tags {
+            out.push_str(&format!("  - {}\n", yaml_string(tag)));
+        }
+    }
+    out.push_str("---\n\n");
+    out
+}
