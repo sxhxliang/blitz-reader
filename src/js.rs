@@ -168,8 +168,12 @@ fn run_scripts(doc: &mut ScriptDocument, options: &Options) {
     let started = Instant::now();
     doc.runtime_limits_mut()
         .set_loop_iteration_limit(LOOP_LIMIT);
+    let phase = Instant::now();
     doc.eval(PRELUDE);
+    log_timing("js prelude", phase.elapsed());
+    let phase = Instant::now();
     doc.execute_scripts();
+    log_timing("js execute", phase.elapsed());
     let deadline_cap = doc.clock_now() + VIRTUAL_BUDGET;
     let mut pumps = 0;
     loop {
@@ -239,11 +243,18 @@ pub async fn extract_downloaded_js(
     options: &Options,
     client: &reqwest::Client,
 ) -> Result<Article, Error> {
-    // Enumerate external scripts on a throwaway parse, then prefetch.
-    let probe_config = document_config(options, Some(base), None);
-    let probe = ScriptDocument::from_markup(html, probe_config);
-    let script_urls = probe.external_script_urls();
-    drop(probe);
+    // Parse once: ScriptDocument creation builds a Boa runtime (~38ms
+    // in the sandbox), so enumerating external scripts on a throwaway
+    // probe document doubled the JS phase cost. Create the real
+    // document, enumerate, prefetch, then swap in the fetcher.
+    let provider = crate::fetch::stylesheet_provider(client.clone(), options);
+    let config = document_config(options, Some(base), Some(provider));
+    let parse_started = Instant::now();
+    let doc = ScriptDocument::from_markup(html, config)
+        .without_timer_thread()
+        .with_virtual_time();
+    log_timing("js parse+runtime", parse_started.elapsed());
+    let script_urls = doc.external_script_urls();
 
     let mut prefetched: HashMap<String, String> = HashMap::new();
     let mut total_bytes = 0usize;
@@ -289,17 +300,12 @@ pub async fn extract_downloaded_js(
         Duration::ZERO,
     );
 
-    let provider = crate::fetch::stylesheet_provider(client.clone(), options);
-    let config = document_config(options, Some(base), Some(provider));
-    let mut doc = ScriptDocument::from_markup(html, config)
-        .without_timer_thread()
-        .with_virtual_time()
-        .with_fetcher(HttpFetcher {
-            prefetched,
-            client: Some(client.clone()),
-            user_agent: options.user_agent.clone(),
-            timeout: options.timeout,
-        });
+    let mut doc = doc.with_fetcher(HttpFetcher {
+        prefetched,
+        client: Some(client.clone()),
+        user_agent: options.user_agent.clone(),
+        timeout: options.timeout,
+    });
     run_scripts(&mut doc, options);
 
     // Resolve, waiting for render-blocking stylesheets like the no-JS path.

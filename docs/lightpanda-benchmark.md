@@ -68,3 +68,10 @@ PYTHONPATH=pylib python3 cdp_crawl.py urls.txt               # Lightpanda CDP
 4.3 倍，blitz-reader 贵 50 倍（Boa 每页冷启动 + 解释执行），
 比 Lightpanda 还慢 1.4 倍。JS 档的定位是单篇 CSR 导入补全，
 不是批量爬取。
+
+优化后复测（同日）：消除 JS 路径的重复解析（probe 文档也建一遍
+Boa 运行时，约 38ms/页）后，blitz-reader `--js` 顺序 44.72s
+（47.6ms/页），比 Lightpanda 快 1.26 倍，仍为 Blood 的 6.5 倍；
+剩余大头是每页新建 Boa 上下文+绑定安装（约 38ms，沙盒口径），
+无上游复用 API。两线程并行 32.36s（沙盒 1.5 CPU 配额封顶，
+四线程无增益）。
