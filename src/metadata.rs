@@ -23,7 +23,7 @@ fn clean(s: &str) -> Option<String> {
     if s.is_empty() { None } else { Some(s) }
 }
 
-pub fn extract(ctx: &Ctx, body: NodeId) -> Metadata {
+pub fn extract(ctx: &Ctx<'_>, body: NodeId) -> Metadata {
     let root = ctx.doc.root_node().id;
     let mut meta = Metadata::default();
 
@@ -201,7 +201,7 @@ fn trim_site_suffix(title: &str, site_name: Option<&str>) -> String {
     title.to_string()
 }
 
-fn find_byline(ctx: &Ctx, body: NodeId) -> Option<String> {
+fn find_byline(ctx: &Ctx<'_>, body: NodeId) -> Option<String> {
     let mut found = None;
     ctx.walk(body, &mut |ctx, id| {
         if found.is_some() {

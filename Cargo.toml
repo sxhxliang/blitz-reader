@@ -21,6 +21,11 @@ default = ["fetch"]
 # crate only converts HTML you hand it, which is the right shape for embedding
 # in an app that already has its own networking / cookie handling.
 fetch = ["dep:reqwest", "dep:tokio", "dep:encoding_rs"]
+# Execute page JavaScript (Boa via blitz-vibey-script) before extraction.
+# Off by default: it runs untrusted code, adds ~14 MB (strip) and ~67
+# crates, and blitz-vibey-script is not on crates.io yet, so enabling it
+# pulls the [patch.crates-io] git pins below into the build.
+js = ["dep:blitz-vibey-script"]
 
 [dependencies]
 # Blitz is still beta; pin the exact release this code was verified against.
@@ -32,6 +37,8 @@ url = "2.5"
 # Already in the tree via blitz-dom; used directly for the shared FontContext.
 parley = { version = "0.14", default-features = false, features = ["std"] }
 serde_json = "1"
+blitz-vibey-script = { git = "https://github.com/DioxusLabs/blitz", rev = "5a130bcb418d6d51215196f982bf7b26a73d4512", optional = true }
+
 
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "brotli", "deflate", "http2", "cookies"], optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"], optional = true }
@@ -42,3 +49,11 @@ debug = 0
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+# blitz-vibey-script (the `js` feature) is publish=false upstream and must
+# share one blitz-dom with this crate, so the blitz crates are pinned to
+# the same git revision the JS spike was verified against. Remove this
+# section once blitz-vibey-script is published.
+[patch.crates-io]
+blitz-dom = { git = "https://github.com/DioxusLabs/blitz", rev = "5a130bcb418d6d51215196f982bf7b26a73d4512" }
+blitz-html = { git = "https://github.com/DioxusLabs/blitz", rev = "5a130bcb418d6d51215196f982bf7b26a73d4512" }
+blitz-traits = { git = "https://github.com/DioxusLabs/blitz", rev = "5a130bcb418d6d51215196f982bf7b26a73d4512" }

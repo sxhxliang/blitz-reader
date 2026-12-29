@@ -19,7 +19,10 @@ async fn main() {
         .filter(|l| !l.is_empty())
         .map(str::to_string)
         .collect();
-    let options = blitz_reader::Options::default();
+    let mut options = blitz_reader::Options::default();
+    if std::env::args().nth(2).as_deref() == Some("--js") {
+        options.javascript = blitz_reader::JsMode::Auto;
+    }
 
     let started = Instant::now();
     let (mut ok, mut failed, mut total_chars, mut total_links, mut placeholder) =

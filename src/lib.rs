@@ -30,9 +30,10 @@
 //! With the default `fetch` feature, [`extract_url`] downloads the page (and
 //! its stylesheets, so external CSS participates in visibility decisions)
 //! before extracting, and [`localize_images`] downloads the article's images
-//! and rewrites the Markdown to local paths. JavaScript is not executed:
-//! pages whose article only exists after client-side rendering need a real
-//! browser upstream.
+//! and rewrites the Markdown to local paths. With the optional `js`
+//! feature, page JavaScript can also be executed before extraction
+//! ([`JsMode`]): client-side-rendered articles then extract like
+//! server-rendered ones. It is off by default — it runs untrusted code.
 
 mod dom;
 mod markdown;
@@ -40,11 +41,13 @@ mod metadata;
 mod score;
 
 #[cfg(feature = "fetch")]
-mod fetch;
+pub(crate) mod fetch;
 #[cfg(feature = "fetch")]
 pub use fetch::{decode_html, extract_url};
 #[cfg(feature = "fetch")]
 mod images;
+#[cfg(feature = "js")]
+mod js;
 #[cfg(feature = "fetch")]
 pub use images::{LocalizeOptions, LocalizeReport, LocalizedImage, localize_images};
 
@@ -57,6 +60,24 @@ use blitz_traits::shell::{ColorScheme, Viewport};
 use url::Url;
 
 use dom::Ctx;
+
+/// Whether page JavaScript runs before extraction (`js` feature).
+/// Without the feature, `Auto`/`Always` behave as `Never`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum JsMode {
+    /// Never execute scripts (default). SSR pages extract fully;
+    /// CSR shells extract as placeholders.
+    #[default]
+    Never,
+    /// Extract without JS first; if the body is almost empty
+    /// (< 200 chars), re-extract with JS and keep the longer result.
+    /// SSR pages pay nothing, CSR pages get rendered.
+    Auto,
+    /// Always execute scripts first. Slower, and on SSR pages scripts
+    /// can also *remove* content (measured on react.dev), so `Auto`
+    /// is usually the better choice.
+    Always,
+}
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -88,6 +109,12 @@ pub struct Options {
     /// output on any tested page. Turn it on if a page's geometry scoring
     /// looks wrong (shrink-to-fit boxes sized by text are the risk).
     pub system_fonts: bool,
+    /// Execute page JavaScript before extraction (`js` feature).
+    pub javascript: JsMode,
+    /// Wall-clock budget for script execution + timer pumping (`js`
+    /// feature). Synchronous runaway loops are cut earlier by a loop
+    /// iteration limit; this bounds the whole JS phase.
+    pub js_timeout: Duration,
 }
 
 impl Default for Options {
@@ -104,6 +131,8 @@ impl Default for Options {
                 .to_string(),
             accept_language: "zh-CN,zh;q=0.9,en;q=0.8".to_string(),
             system_fonts: false,
+            javascript: JsMode::Never,
+            js_timeout: Duration::from_secs(10),
         }
     }
 }
@@ -174,6 +203,25 @@ impl std::error::Error for Error {}
 /// Extract from an HTML string. External stylesheets are not fetched in this
 /// mode (inline `<style>` still applies); use [`extract_url`] for live pages.
 pub fn extract_html(html: &str, options: &Options) -> Result<Article, Error> {
+    #[cfg(feature = "js")]
+    if options.javascript == JsMode::Always {
+        return js::extract_html_js(html, options, None);
+    }
+    let article = extract_html_no_js(html, options);
+    #[cfg(feature = "js")]
+    if options.javascript == JsMode::Auto
+        && article.as_ref().map_or(true, |a| a.text_length < 200)
+        && let Ok(js_article) = js::extract_html_js(html, options, None)
+        && article
+            .as_ref()
+            .map_or(true, |a| js_article.text_length > a.text_length)
+    {
+        return Ok(js_article);
+    }
+    article
+}
+
+pub(crate) fn extract_html_no_js(html: &str, options: &Options) -> Result<Article, Error> {
     let base = options.base_url.as_deref().and_then(|u| Url::parse(u).ok());
     let config = document_config(options, base.as_ref(), None);
     let started = std::time::Instant::now();
@@ -182,7 +230,7 @@ pub fn extract_html(html: &str, options: &Options) -> Result<Article, Error> {
     let started = std::time::Instant::now();
     resolve_catching_panics(&mut doc);
     log_timing("resolve", started.elapsed());
-    finish(doc, base, options, options.base_url.clone())
+    finish(&doc, base, options, options.base_url.clone())
 }
 
 /// Phase timings to stderr when `BLITZ_READER_TIMING=1` is set.
@@ -254,7 +302,7 @@ pub(crate) fn document_config(
 }
 
 pub(crate) fn finish(
-    doc: blitz_dom::BaseDocument,
+    doc: &blitz_dom::BaseDocument,
     base: Option<Url>,
     options: &Options,
     source_url: Option<String>,
@@ -274,12 +322,12 @@ pub(crate) fn finish(
                 base = resolved;
             }
         }
-        finish_with_ctx(Ctx::new(probe.into_doc(), base), options, source_url)
+        finish_with_ctx(Ctx::new(doc, base), options, source_url)
     }
 }
 
 fn finish_with_ctx(
-    ctx: Ctx,
+    ctx: Ctx<'_>,
     options: &Options,
     source_url: Option<String>,
 ) -> Result<Article, Error> {

@@ -29,6 +29,10 @@ blitz-reader — 网页正文提取为 Markdown（基于 Blitz 引擎）
       --viewport <宽x高>   样式/布局视口（默认 1280x900）
       --user-agent <UA>    自定义 User-Agent
       --system-fonts       用真实系统字体做文本排版（默认关，慢 10 倍以上）
+      --js                 执行页面 JavaScript：正文太少时自动用 JS 重提
+                           （CSR 页面需要；需 js feature 构建）
+      --js-always          总是先执行页面 JavaScript 再提取
+      --js-timeout <秒>    JS 执行时间预算（默认 10）
       --localize-images    下载图片到本地并改写为相对路径
                            （默认目录: 输出文件同名 .assets 文件夹）
       --images-dir <目录>  图片下载目录（隐含 --localize-images）
@@ -70,6 +74,14 @@ fn parse_args() -> Result<Args, String> {
             "--json" => json = true,
             "--localize-images" => localize = true,
             "--system-fonts" => options.system_fonts = true,
+            "--js" => options.javascript = blitz_reader::JsMode::Auto,
+            "--js-always" => options.javascript = blitz_reader::JsMode::Always,
+            "--js-timeout" => {
+                let secs: u64 = next("--js-timeout")?
+                    .parse()
+                    .map_err(|_| "js-timeout 须为秒数")?;
+                options.js_timeout = Duration::from_secs(secs);
+            }
             "--images-dir" => {
                 images_dir = Some(next("--images-dir")?);
                 localize = true;

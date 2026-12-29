@@ -7,13 +7,13 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
-use blitz_dom::{BaseDocument, Node, NodeData, NodeId};
+use blitz_dom::{Node, NodeData, NodeId};
 use url::Url;
 
 /// A parsed, styled and laid-out document plus the base URL relative
 /// references resolve against.
-pub struct Ctx {
-    pub doc: BaseDocument,
+pub struct Ctx<'a> {
+    pub doc: &'a blitz_dom::BaseDocument,
     pub base: Option<Url>,
     hidden: RefCell<HashMap<NodeId, bool>>,
     /// When set, `visibility: hidden` / `opacity: 0` no longer count as
@@ -25,8 +25,8 @@ pub struct Ctx {
     reveal_hidden: Cell<bool>,
 }
 
-impl Ctx {
-    pub fn new(doc: BaseDocument, base: Option<Url>) -> Self {
+impl<'a> Ctx<'a> {
+    pub fn new(doc: &'a blitz_dom::BaseDocument, base: Option<Url>) -> Self {
         Self {
             doc,
             base,
@@ -38,10 +38,6 @@ impl Ctx {
     pub fn set_reveal_hidden(&self, reveal: bool) {
         self.reveal_hidden.set(reveal);
         self.hidden.borrow_mut().clear();
-    }
-
-    pub fn into_doc(self) -> BaseDocument {
-        self.doc
     }
 
     pub fn node(&self, id: NodeId) -> Option<&Node> {

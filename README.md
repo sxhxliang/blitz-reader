@@ -37,13 +37,18 @@ cargo build --release
 ./target/release/blitz-reader page.html --base https://example.com/ > page.md
 curl -s https://example.com/post | ./target/release/blitz-reader - --base https://example.com/post
 
+# 客户端渲染页面：正文太少时自动执行 JS 重提（需 --features js 构建）
+cargo build --release --features js
+./target/release/blitz-reader https://example.com/spa --js
+
 # JSON（元数据 + markdown）
 ./target/release/blitz-reader https://example.com/post --json
 ```
 
 选项：`--no-frontmatter`、`--no-title`、`--timeout`、`--css-timeout`、
 `--viewport 1280x900`、`--user-agent`、`--localize-images`、`--images-dir`、
-`--system-fonts`。`blitz-reader --help` 看全部。
+`--system-fonts`、`--js`、`--js-always`、`--js-timeout`。
+`blitz-reader --help` 看全部。
 性能：本地提取中位 9–121ms（默认不做系统字体文本排版，见
 `docs/performance.md`），线上耗时主要在下载和等外部样式表。
 
@@ -105,10 +110,16 @@ let report = blitz_reader::localize_images(
 
 ## 已知限制
 
-- **不执行 JavaScript**。正文靠客户端渲染的页面（部分 SPA、需登录的站点）
-  抓不到。`blitz-vibey-script`（Boa 引擎）已实测评估：能跑 Preact/React，
-  但缺 localStorage/performance/XHR 等 API、增量约 +14MB 且是 git 依赖，
-  暂不接入，结论与数字见 `docs/js-evaluation.md`。
+- **JavaScript 默认不执行**，`js` feature 构建后可用 `--js` 开启
+  （`JsMode::Auto`：正文太少时才跑脚本重提，SSR 页零成本；`--js-always`
+  总是先跑）。引擎是 Boa（`blitz-vibey-script`，git 依赖、未发布
+  crates.io，`[patch.crates-io]` 钉住同一 rev），二进制 strip 后
+  24MB→38MB。已补 localStorage/performance/matchMedia/Observer 等
+  启动期 shim，外部脚本并行预取、页面 `fetch()`/module import 走共享
+  HTTP 客户端，死循环由迭代上限切断。实测 amiibo 940 页本地顺序
+  79.8s（85ms/页，链接 11,235 条与 Blood/Lightpanda 一致）——单篇
+  导入够用，批量爬取仍远慢于 Blood Browser 的 7ms/页。XHR 未实现，
+  评估与数字见 `docs/js-evaluation.md`。
 - **Blitz 仍是 beta**（本项目锁定 `=0.3.0-beta.8`）。个别站点的 CSS 会让
   Taffy 布局 panic（实测 github.com）；已用 `catch_unwind` 兜底并降级为
   无外部样式表重试，提取不中断，但几何评分会失效。

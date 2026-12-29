@@ -137,6 +137,33 @@ pub async fn extract_url(url: &str, options: &Options) -> Result<Article, Error>
         .and_then(|u| Url::parse(u).ok())
         .unwrap_or_else(|| final_url.clone());
 
+    #[cfg(feature = "js")]
+    if options.javascript == crate::JsMode::Always {
+        return crate::js::extract_downloaded_js(&html, &base, &final_url, options, &client).await;
+    }
+    let article = extract_downloaded_no_js(&html, &base, &final_url, options, client.clone()).await;
+    #[cfg(feature = "js")]
+    if options.javascript == crate::JsMode::Auto
+        && article.as_ref().map_or(true, |a| a.text_length < 200)
+        && let Ok(js_article) =
+            crate::js::extract_downloaded_js(&html, &base, &final_url, options, &client).await
+        && article
+            .as_ref()
+            .map_or(true, |a| js_article.text_length > a.text_length)
+    {
+        return Ok(js_article);
+    }
+    article
+}
+
+async fn extract_downloaded_no_js(
+    html: &str,
+    base: &Url,
+    final_url: &Url,
+    options: &Options,
+    client: reqwest::Client,
+) -> Result<Article, Error> {
+    let base = base.clone();
     let provider: Arc<dyn NetProvider> = Arc::new(StylesheetOnlyProvider {
         client,
         user_agent: options.user_agent.clone(),
@@ -144,7 +171,7 @@ pub async fn extract_url(url: &str, options: &Options) -> Result<Article, Error>
     });
     let config = document_config(options, Some(&base), Some(provider));
     let parse_started = Instant::now();
-    let mut doc = HtmlDocument::from_markup(&html, config).into_inner();
+    let mut doc = HtmlDocument::from_markup(html, config).into_inner();
     log_timing("parse", parse_started.elapsed());
     let resolve_started = Instant::now();
 
@@ -176,12 +203,12 @@ pub async fn extract_url(url: &str, options: &Options) -> Result<Article, Error>
         // stylesheets (inline <style> still applies) and try again; if that
         // also panics, extract from the DOM as-is.
         let config = document_config(options, Some(&base), None);
-        doc = HtmlDocument::from_markup(&html, config).into_inner();
+        doc = HtmlDocument::from_markup(html, config).into_inner();
         resolve_catching_panics(&mut doc);
     }
 
     log_timing("resolve+css-wait", resolve_started.elapsed());
-    finish(doc, Some(base), options, Some(final_url.to_string()))
+    finish(&doc, Some(base), options, Some(final_url.to_string()))
 }
 
 /// Target of a `<meta http-equiv="refresh" content="0; url=...">`, if any.
@@ -269,10 +296,21 @@ fn charset_from_meta(bytes: &[u8]) -> Option<String> {
 /// NetProvider that only serves stylesheets. Blitz marks stylesheet requests
 /// with `Accept: text/css,...` and image requests with `Accept: image/...`;
 /// everything else (fonts, iframes, media) is refused.
-struct StylesheetOnlyProvider {
+pub(crate) struct StylesheetOnlyProvider {
     client: reqwest::Client,
     user_agent: String,
     timeout: Duration,
+}
+
+pub(crate) fn stylesheet_provider(
+    client: reqwest::Client,
+    options: &Options,
+) -> Arc<dyn NetProvider> {
+    Arc::new(StylesheetOnlyProvider {
+        client,
+        user_agent: options.user_agent.clone(),
+        timeout: options.stylesheet_timeout,
+    })
 }
 
 impl NetProvider for StylesheetOnlyProvider {

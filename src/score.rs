@@ -229,7 +229,7 @@ fn punctuation_count(s: &str) -> usize {
 
 /// Bottom-up stats for every element under `root`, pruning hidden and
 /// boilerplate subtrees so they cannot inflate a candidate's score.
-fn collect_stats(ctx: &Ctx, root: NodeId, out: &mut HashMap<NodeId, Stats>) -> Stats {
+fn collect_stats(ctx: &Ctx<'_>, root: NodeId, out: &mut HashMap<NodeId, Stats>) -> Stats {
     let mut stats = Stats::default();
     let tag = ctx.tag(root);
     if let Some(tag) = &tag {
@@ -268,7 +268,7 @@ fn collect_stats(ctx: &Ctx, root: NodeId, out: &mut HashMap<NodeId, Stats>) -> S
 /// Score every plausible container and return the content root(s) in document
 /// order. Usually one root; sibling expansion can add neighbours of the winner
 /// (a heading or figure that sits just outside the winning container).
-pub fn select_content_roots(ctx: &Ctx, body: NodeId) -> Vec<NodeId> {
+pub fn select_content_roots(ctx: &Ctx<'_>, body: NodeId) -> Vec<NodeId> {
     let mut stats_map = HashMap::new();
     let body_stats = collect_stats(ctx, body, &mut stats_map);
 
@@ -307,7 +307,7 @@ pub fn select_content_roots(ctx: &Ctx, body: NodeId) -> Vec<NodeId> {
     // Readability-style voting: each qualifying text block votes for its
     // parent, grandparent, ... with decaying weight.
     let mut scores: HashMap<NodeId, f64> = HashMap::new();
-    let init_candidate = |ctx: &Ctx, id: NodeId, scores: &mut HashMap<NodeId, f64>| {
+    let init_candidate = |ctx: &Ctx<'_>, id: NodeId, scores: &mut HashMap<NodeId, f64>| {
         if scores.contains_key(&id) {
             return;
         }
@@ -456,7 +456,7 @@ pub fn select_content_roots(ctx: &Ctx, body: NodeId) -> Vec<NodeId> {
     vec![root]
 }
 
-pub fn is_ancestor(ctx: &Ctx, ancestor: NodeId, mut id: NodeId) -> bool {
+pub fn is_ancestor(ctx: &Ctx<'_>, ancestor: NodeId, mut id: NodeId) -> bool {
     while let Some(parent) = ctx.parent(id) {
         if parent == ancestor {
             return true;

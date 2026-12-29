@@ -13,7 +13,7 @@ use crate::dom::{Ctx, collapse_ws, tidy_cjk_spacing};
 use crate::score::{has_negative_token, tokens};
 
 pub struct Converter<'a> {
-    ctx: &'a Ctx,
+    ctx: &'a Ctx<'a>,
     pub images: Vec<String>,
     pub links: Vec<String>,
     /// Inside a table cell: newlines become `<br>`, pipes are escaped.
@@ -56,7 +56,7 @@ const BLOCK_TAGS: &[&str] = &[
 ];
 
 impl<'a> Converter<'a> {
-    pub fn new(ctx: &'a Ctx) -> Self {
+    pub fn new(ctx: &'a Ctx<'a>) -> Self {
         Self {
             ctx,
             images: Vec::new(),
@@ -1069,7 +1069,7 @@ fn language_of(class_id: &str) -> Option<String> {
     None
 }
 
-fn collect_rows(ctx: &Ctx, id: NodeId, rows: &mut Vec<NodeId>) {
+fn collect_rows(ctx: &Ctx<'_>, id: NodeId, rows: &mut Vec<NodeId>) {
     for child in ctx.children(id) {
         match ctx.tag(child).as_deref() {
             Some("tr") => rows.push(child),
@@ -1080,7 +1080,7 @@ fn collect_rows(ctx: &Ctx, id: NodeId, rows: &mut Vec<NodeId>) {
     }
 }
 
-fn cell_align(ctx: &Ctx, id: NodeId) -> Option<&'static str> {
+fn cell_align(ctx: &Ctx<'_>, id: NodeId) -> Option<&'static str> {
     if let Some(align) = ctx.attr(id, "align") {
         return match align.to_ascii_lowercase().as_str() {
             "center" | "middle" => Some("center"),
@@ -1142,7 +1142,7 @@ fn is_placeholder(src: &str) -> bool {
 }
 
 /// KaTeX / MathJax containers carry the TeX source in an annotation element.
-fn is_math_container(ctx: &Ctx, id: NodeId) -> bool {
+fn is_math_container(ctx: &Ctx<'_>, id: NodeId) -> bool {
     let class_id = ctx.class_id(id);
     let toks = tokens(&class_id);
     toks.iter().any(|t| {
@@ -1153,7 +1153,7 @@ fn is_math_container(ctx: &Ctx, id: NodeId) -> bool {
     }) || ctx.attr(id, "data-math").is_some()
 }
 
-fn math_tex(ctx: &Ctx, id: NodeId) -> Option<String> {
+fn math_tex(ctx: &Ctx<'_>, id: NodeId) -> Option<String> {
     if let Some(tex) = ctx
         .attr(id, "data-math")
         .or_else(|| ctx.attr(id, "alttext"))
