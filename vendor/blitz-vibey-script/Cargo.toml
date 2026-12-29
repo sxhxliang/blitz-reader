@@ -1,0 +1,32 @@
+[package]
+name = "blitz-vibey-script"
+description = "JavaScript execution for Blitz using the Boa engine (vendored fork with lazy bindings)"
+version = "0.3.0-beta.8"
+license = "MIT OR Apache-2.0"
+edition = "2024"
+publish = false
+
+[features]
+default = []
+tracing = ["dep:tracing", "blitz-dom/tracing"]
+
+[dependencies]
+# Blitz dependencies (same git revision as the parent crate's patch)
+blitz-dom = { git = "https://github.com/DioxusLabs/blitz", rev = "5a130bcb418d6d51215196f982bf7b26a73d4512", features = ["autofocus"] }
+blitz-html = { git = "https://github.com/DioxusLabs/blitz", rev = "5a130bcb418d6d51215196f982bf7b26a73d4512" }
+blitz-traits = { git = "https://github.com/DioxusLabs/blitz", rev = "5a130bcb418d6d51215196f982bf7b26a73d4512" }
+
+# Boa (JavaScript engine), DioxusLabs fork as pinned upstream.
+# `annex-b` enables the Annex B (web-compatibility) ECMAScript features.
+boa_engine = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "781f6b1329e340febcc1ef38e760e717b3f322cd", features = ["annex-b"] }
+boa_runtime = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "781f6b1329e340febcc1ef38e760e717b3f322cd" }
+boa_gc = { version = "0.22", git = "https://github.com/DioxusLabs/boa", rev = "781f6b1329e340febcc1ef38e760e717b3f322cd" }
+
+markup5ever = "0.40.0"
+style = { version = "0.26.0", package = "stylo" }
+keyboard-types = "0.8"
+log = "0.4"
+url = "2.5.0"
+data-url = "0.3.1"
+web-time = "1"
+tracing = { version = "0.1.40", optional = true }

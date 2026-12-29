@@ -75,3 +75,10 @@ Boa 运行时，约 38ms/页）后，blitz-reader `--js` 顺序 44.72s
 剩余大头是每页新建 Boa 上下文+绑定安装（约 38ms，沙盒口径），
 无上游复用 API。两线程并行 32.36s（沙盒 1.5 CPU 配额封顶，
 四线程无增益）。
+
+懒绑定 fork 后复测（同日）：fork blitz-vibey-script 到 vendor/，
+把 CSSOM 样式表 API（22KB）、geometry 接口（48KB）、fetch 与
+URLSearchParams 改为懒全局 getter，首次访问才解析执行。运行时
+创建 38ms→9.9ms/页，940 页顺序 44.72s→17.21s（18.3ms/页），
+两线程 12.37s。对照 Blood 6.85s（7.3ms/页）、Lightpanda 56.39s
+（60ms/页）：与 Blood 的差距收窄到 2.5 倍。

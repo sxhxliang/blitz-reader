@@ -61,3 +61,39 @@ fn infinite_loop_is_cut() {
     let _ = extract_html(html, &options);
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
 }
+
+#[test]
+fn lazy_bindings_load_on_access() {
+    // CSSOM, geometry, URLSearchParams and fetch are lazy chunks in the
+    // vendored blitz-vibey-script fork; first access must install them.
+    let html = r#"<html><head><title>lazy</title><style>p{color:red}</style></head>
+    <body><div id="root">占位</div><script>
+      var out = [];
+      out.push(new URLSearchParams("a=1").get("a"));
+      out.push(typeof fetch);
+      out.push(typeof Headers);
+      out.push(new DOMMatrix("translate(3px, 4px)").e);
+      out.push(new DOMRect(0, 0, 10, 20).width);
+      out.push(typeof MessageChannel);
+      out.push(document.styleSheets.length);
+      out.push(typeof CSSStyleSheet);
+      out.push(document.body.getBoundingClientRect().width >= 0);
+      document.getElementById("root").innerHTML =
+        "<article><h1>懒绑定结果</h1><p>" + out.join(" ") +
+        " 这是一段足够长的正文，用来确认懒加载的绑定在首次访问时正确安装，" +
+        "并且提取器能拿到脚本渲染后的内容。继续补充细节让它更像文章。</p></article>";
+    </script></body></html>"#;
+    let options = Options {
+        javascript: JsMode::Always,
+        base_url: Some("https://example.com/".into()),
+        ..Default::default()
+    };
+    let article = extract_html(html, &options).expect("extract");
+    assert!(
+        article
+            .markdown
+            .contains("1 function function 3 10 function 1 function true"),
+        "{}",
+        article.markdown
+    );
+}

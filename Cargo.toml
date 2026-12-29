@@ -37,7 +37,7 @@ url = "2.5"
 # Already in the tree via blitz-dom; used directly for the shared FontContext.
 parley = { version = "0.14", default-features = false, features = ["std"] }
 serde_json = "1"
-blitz-vibey-script = { git = "https://github.com/DioxusLabs/blitz", rev = "5a130bcb418d6d51215196f982bf7b26a73d4512", optional = true }
+blitz-vibey-script = { path = "vendor/blitz-vibey-script", optional = true }
 
 
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "brotli", "deflate", "http2", "cookies"], optional = true }
