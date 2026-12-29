@@ -50,3 +50,21 @@ cargo run --release --example crawl_bench -- urls.txt        # 线上
 cargo run --release --example crawl_bench -- urls-local.txt  # 本地镜像
 PYTHONPATH=pylib python3 cdp_crawl.py urls.txt               # Lightpanda CDP
 ```
+
+## 三方复测（2026-12-29 晚，blitz-reader 加 JS 后）
+
+同沙盒、本地镜像 940 页顺序、全部执行 JS 并产出真实内容
+（链接均为 11,235 条）：
+
+| | 耗时 | 每页 | 峰值 RSS |
+|---|---:|---:|---:|
+| Blood Browser 0.1.12 `markdown -j1` | 6.85s | 7.3ms | ~31MB |
+| Lightpanda 1.0.11 CDP 顺序 | 56.39s | 60.0ms | 26MB |
+| blitz-reader `--js`（Boa） | 79.60s | 84.7ms | ~37MB |
+| blitz-reader 无 JS | 1.63s | 1.7ms | ~22MB |
+| Blood `--no-js` | 1.60s | 1.7ms | ~26MB |
+
+读法：无 JS 时 blitz-reader 与 Blood 打平；开 JS 后 Blood 只贵
+4.3 倍，blitz-reader 贵 50 倍（Boa 每页冷启动 + 解释执行），
+比 Lightpanda 还慢 1.4 倍。JS 档的定位是单篇 CSR 导入补全，
+不是批量爬取。
