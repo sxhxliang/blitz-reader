@@ -51,7 +51,7 @@ pub use images::{LocalizeOptions, LocalizeReport, LocalizedImage, localize_image
 use std::fmt;
 use std::time::Duration;
 
-use blitz_dom::DocumentConfig;
+use blitz_dom::{DocumentConfig, StyleThreading};
 use blitz_html::HtmlDocument;
 use blitz_traits::shell::{ColorScheme, Viewport};
 use url::Url;
@@ -197,6 +197,7 @@ pub(crate) fn document_config(
         base_url: base.map(|u| u.to_string()),
         net_provider,
         html_parser_provider: Some(std::sync::Arc::new(blitz_html::HtmlProvider)),
+        style_threading: StyleThreading::Parallel,
         ..Default::default()
     }
 }

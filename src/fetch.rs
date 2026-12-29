@@ -31,6 +31,9 @@ pub async fn extract_url(url: &str, options: &Options) -> Result<Article, Error>
         .timeout(options.timeout)
         .connect_timeout(Duration::from_secs(10))
         .user_agent(&options.user_agent)
+        // Ephemeral per-extraction cookie jar, like the Blitz browser:
+        // some sites set a cookie and redirect before serving the article.
+        .cookie_store(true)
         .build()
         .map_err(|e| Error::Network(e.to_string()))?;
 
@@ -250,7 +253,25 @@ impl NetProvider for StylesheetOnlyProvider {
             .unwrap_or_default()
             .to_string();
         let url = request.url.clone();
-        if !accept.contains("text/css") || !matches!(url.scheme(), "http" | "https") {
+        if !accept.contains("text/css") {
+            handler.error(
+                url.to_string(),
+                "sub-resource skipped by blitz-reader".into(),
+            );
+            return;
+        }
+        if url.scheme() == "data" {
+            // Inline data: stylesheets (the Blitz browser's net provider
+            // serves these too); no network involved.
+            match decode_data_url(url.as_str()) {
+                Some(bytes) if bytes.len() <= MAX_CSS_BYTES => {
+                    handler.bytes(url.to_string(), Bytes::from(bytes))
+                }
+                _ => handler.error(url.to_string(), "invalid data: stylesheet".into()),
+            }
+            return;
+        }
+        if !matches!(url.scheme(), "http" | "https") {
             handler.error(
                 url.to_string(),
                 "sub-resource skipped by blitz-reader".into(),
@@ -289,5 +310,83 @@ impl NetProvider for StylesheetOnlyProvider {
                 Err(_) => handler.error(url.to_string(), "stylesheet fetch timed out".into()),
             }
         });
+    }
+}
+
+/// Decode a `data:` URL (percent-encoded or base64). Used for inline
+/// stylesheets; returns `None` on malformed input.
+fn decode_data_url(url: &str) -> Option<Vec<u8>> {
+    let rest = url.strip_prefix("data:")?;
+    let (meta, data) = rest.split_once(',')?;
+    if meta.to_ascii_lowercase().ends_with(";base64") {
+        base64_decode(data.trim())
+    } else {
+        let bytes = data.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'%'
+                && i + 2 < bytes.len()
+                && let Ok(value) = u8::from_str_radix(&data[i + 1..i + 3], 16)
+            {
+                out.push(value);
+                i += 3;
+            } else {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+        Some(out)
+    }
+}
+
+fn base64_decode(input: &str) -> Option<Vec<u8>> {
+    let mut table = [255u8; 256];
+    for (i, c) in b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        .iter()
+        .enumerate()
+    {
+        table[*c as usize] = i as u8;
+    }
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut acc: u32 = 0;
+    let mut bits = 0;
+    for &byte in input.as_bytes() {
+        if byte == b'=' {
+            break;
+        }
+        if byte.is_ascii_whitespace() {
+            continue;
+        }
+        let value = table[byte as usize];
+        if value == 255 {
+            return None;
+        }
+        acc = (acc << 6) | u32::from(value);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decode_data_url;
+
+    #[test]
+    fn decodes_data_urls() {
+        assert_eq!(
+            decode_data_url("data:text/css,body%7Bcolor%3Ared%7D").unwrap(),
+            b"body{color:red}"
+        );
+        assert_eq!(
+            decode_data_url("data:text/css;base64,Ym9keXtjb2xvcjpyZWR9").unwrap(),
+            b"body{color:red}"
+        );
+        assert!(decode_data_url("data:text/css;base64,!!!").is_none());
+        assert!(decode_data_url("https://example.com/x.css").is_none());
     }
 }

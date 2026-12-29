@@ -25,13 +25,13 @@ fetch = ["dep:reqwest", "dep:tokio", "dep:encoding_rs"]
 [dependencies]
 # Blitz is still beta; pin the exact release this code was verified against.
 # Only the DOM + HTML parser are used: no renderer, no shell/windowing.
-blitz-dom = { version = "=0.3.0-beta.8", default-features = false, features = ["system-fonts", "complex-scripts"] }
+blitz-dom = { version = "=0.3.0-beta.8", default-features = false, features = ["system-fonts", "complex-scripts", "floats"] }
 blitz-html = { version = "=0.3.0-beta.8", default-features = false }
 blitz-traits = { version = "=0.3.0-beta.8", default-features = false }
 url = "2.5"
 serde_json = "1"
 
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "brotli", "deflate"], optional = true }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "brotli", "deflate", "http2", "cookies"], optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"], optional = true }
 encoding_rs = { version = "0.8", optional = true }
 

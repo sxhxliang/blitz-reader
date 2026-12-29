@@ -111,6 +111,7 @@ pub async fn localize_images(
         .timeout(localize.timeout)
         .connect_timeout(Duration::from_secs(10))
         .user_agent(&options.user_agent)
+        .cookie_store(true)
         .build()
         .map_err(|e| Error::Network(e.to_string()))?;
 
