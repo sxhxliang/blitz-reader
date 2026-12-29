@@ -9,13 +9,14 @@
 普通解析器（html5ever / scraper）只能看到标签和 class 名。Blitz 把页面真正
 「渲染」了一遍（样式计算 + 布局，不出图），于是提取时多了两个信号：
 
-- **计算后的可见性**：`display:none` / `visibility:hidden` / `opacity:0`
-  的子树直接丢弃，哪怕隐藏规则写在外部样式表里；
+- **计算后的可见性**：`display:none` 的子树直接丢弃，哪怕隐藏规则写在外部样式表里；
+  `visibility:hidden` / `opacity:0` 同样丢弃，但首遍正文不足 200 字时会把这类
+  「等 JS 显示」的子树当正文重试（微信文章即如此，`display:none` 模板仍剪掉）；
 - **布局几何**：180px 宽的栏就是侧边栏、700px 宽的栏就是正文栏，
   不管它的 class 叫什么。
 
 代价是依赖体积：Blitz 带 Stylo（Servo 样式引擎）、Taffy（布局）、Parley（文本），
-`Cargo.lock` 共 324 个包，release 二进制 29MB（strip 后 23MB，沙盒实测）。
+`Cargo.lock` 共 338 个包（含本包），release 二进制 30MB（strip 后 24MB，沙盒实测）。
 只做正文提取的话这是笔不小的体积账，接入桌面/移动应用前请先掂量
 （见文末「已知限制」）。
 
@@ -113,6 +114,9 @@ let report = blitz_reader::localize_images(
   无外部样式表重试，提取不中断，但几何评分会失效。
 - 论坛/评论页会把回复一并提取（V2EX 实测回复以表格形式出现）；
   这类页面没有单一「正文」，属预期行为。
+- **Cookie 是进程级会话**：HTTP 客户端进程内共享（连接池复用，顺序抓取快一个量级），
+  cookie jar 也随之进程级保留——同一进程里先抓的站点设的 cookie，后续提取会带上，
+  登录态/追踪 cookie 不会按篇隔离。嵌入长驻应用（如 Genius）时须知悉这一语义。
 - 抓取层不拦截内网地址（本地 CLI 读内网页面是正当用途）。
   若把 `extract_url` 放到服务端供他人调用，须自行加 SSRF 防护。
 

@@ -35,7 +35,7 @@
 | floats 布局 | 开 | 关 | **已借鉴**：blitz-dom `floats` feature，浮动栏的几何评分更准；Wikipedia 输出逐字不变 |
 | style threading | Parallel | Sequential（默认） | **已借鉴**：`StyleThreading::Parallel`，大页面样式计算走 Stylo rayon 池 |
 | charset 解码 | UTF-8 lossy | BOM/CT/meta 嗅探 | 我们更强，保留 |
-| 超时/大小上限 | 无 | 页面 20s/10MB、样式表 6s/3MB | 我们更适合提取，保留 |
+| 超时/大小上限 | 无 | 页面 30s/10MB、样式表 6s/3MB | 我们更适合提取，保留 |
 | 子资源范围 | 全部（图片/字体/iframe） | 只抓样式表 | 提取只需要 URL，保留拒绝策略 |
 | 磁盘缓存 | http-cache | 无 | 一次性提取不需要，不借鉴 |
 | 每 host 并发 6 | 有 | 图片全局 8 | 影响小，未做；批量抓取场景再考虑 |

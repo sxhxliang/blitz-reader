@@ -24,7 +24,7 @@ blitz-reader — 网页正文提取为 Markdown（基于 Blitz 引擎）
       --base <URL>         相对链接/图片的基准 URL（文件/stdin 输入时有用）
       --no-frontmatter     不输出 YAML front matter（默认输出）
       --no-title           不在正文前加一级标题
-      --timeout <秒>       页面下载超时（默认 20）
+      --timeout <秒>       页面下载超时（默认 30）
       --css-timeout <秒>   等待外部样式表的最长时间（默认 6）
       --viewport <宽x高>   样式/布局视口（默认 1280x900）
       --user-agent <UA>    自定义 User-Agent
