@@ -15,7 +15,9 @@ use blitz_html::HtmlDocument;
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
 use url::Url;
 
-use crate::{Article, Error, Options, document_config, finish, resolve_catching_panics};
+use crate::{
+    Article, Error, Options, document_config, finish, log_timing, resolve_catching_panics,
+};
 
 const MAX_CSS_BYTES: usize = 3 * 1024 * 1024;
 
@@ -39,6 +41,7 @@ pub async fn extract_url(url: &str, options: &Options) -> Result<Article, Error>
 
     // Follow <meta http-equiv="refresh"> redirects (common on static blogs)
     // in addition to HTTP redirects, which reqwest already handles.
+    let download_started = Instant::now();
     let mut current = parsed.clone();
     let mut refresh_hops = 0;
     let (html, final_url) = loop {
@@ -113,6 +116,7 @@ pub async fn extract_url(url: &str, options: &Options) -> Result<Article, Error>
         }
     };
 
+    log_timing("download", download_started.elapsed());
     let base = options
         .base_url
         .as_deref()
@@ -125,22 +129,34 @@ pub async fn extract_url(url: &str, options: &Options) -> Result<Article, Error>
         timeout: options.stylesheet_timeout,
     });
     let config = document_config(options, Some(&base), Some(provider));
+    let parse_started = Instant::now();
     let mut doc = HtmlDocument::from_markup(&html, config).into_inner();
+    log_timing("parse", parse_started.elapsed());
+    let resolve_started = Instant::now();
 
     // Resolve style/layout, waiting for render-blocking stylesheets. If a
     // stylesheet hangs, its provider-side timeout fails the request, which
     // clears the pending flag and lets resolution proceed without it.
     let deadline = Instant::now() + options.stylesheet_timeout + Duration::from_secs(2);
     let mut resolved;
+    let mut iterations = 0;
     loop {
+        iterations += 1;
+        let iteration_started = Instant::now();
         resolved = resolve_catching_panics(&mut doc);
+        log_timing(
+            &format!("resolve iteration {iterations}"),
+            iteration_started.elapsed(),
+        );
         if !resolved || !doc.has_pending_critical_resources() || Instant::now() >= deadline {
             break;
         }
         tokio::time::sleep(Duration::from_millis(40)).await;
     }
     if resolved {
+        let final_started = Instant::now();
         resolve_catching_panics(&mut doc);
+        log_timing("resolve final", final_started.elapsed());
     } else {
         // Layout panicked with the page's full CSS. Reparse without external
         // stylesheets (inline <style> still applies) and try again; if that
@@ -150,6 +166,7 @@ pub async fn extract_url(url: &str, options: &Options) -> Result<Article, Error>
         resolve_catching_panics(&mut doc);
     }
 
+    log_timing("resolve+css-wait", resolve_started.elapsed());
     finish(doc, Some(base), options, Some(final_url.to_string()))
 }
 
@@ -282,6 +299,7 @@ impl NetProvider for StylesheetOnlyProvider {
         let user_agent = self.user_agent.clone();
         let timeout = self.timeout;
         tokio::spawn(async move {
+            let fetch_started = Instant::now();
             let result = tokio::time::timeout(timeout, async {
                 let mut response = client
                     .get(url.clone())
@@ -304,6 +322,7 @@ impl NetProvider for StylesheetOnlyProvider {
                 Ok::<(String, Bytes), String>((final_url, Bytes::from(bytes)))
             })
             .await;
+            log_timing(&format!("stylesheet fetch {url}"), fetch_started.elapsed());
             match result {
                 Ok(Ok((final_url, bytes))) => handler.bytes(final_url, bytes),
                 Ok(Err(e)) => handler.error(url.to_string(), e),

@@ -41,8 +41,10 @@ curl -s https://example.com/post | ./target/release/blitz-reader - --base https:
 ```
 
 选项：`--no-frontmatter`、`--no-title`、`--timeout`、`--css-timeout`、
-`--viewport 1280x900`、`--user-agent`、`--localize-images`、`--images-dir`。
-`blitz-reader --help` 看全部。
+`--viewport 1280x900`、`--user-agent`、`--localize-images`、`--images-dir`、
+`--system-fonts`。`blitz-reader --help` 看全部。
+性能：本地提取中位 9–121ms（默认不做系统字体文本排版，见
+`docs/performance.md`），线上耗时主要在下载和等外部样式表。
 
 ### 库
 

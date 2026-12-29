@@ -80,6 +80,14 @@ pub struct Options {
     pub max_bytes: usize,
     pub user_agent: String,
     pub accept_language: String,
+    /// Load real system fonts for text shaping during layout. Extraction
+    /// only needs box widths and computed visibility, and shaping every
+    /// text run with real font fallback is by far the most expensive part
+    /// of resolution (measured 10-35x slower), so this defaults to off:
+    /// layout then uses no glyph metrics, which did not change extraction
+    /// output on any tested page. Turn it on if a page's geometry scoring
+    /// looks wrong (shrink-to-fit boxes sized by text are the risk).
+    pub system_fonts: bool,
 }
 
 impl Default for Options {
@@ -95,6 +103,7 @@ impl Default for Options {
             user_agent: "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0"
                 .to_string(),
             accept_language: "zh-CN,zh;q=0.9,en;q=0.8".to_string(),
+            system_fonts: false,
         }
     }
 }
@@ -167,9 +176,21 @@ impl std::error::Error for Error {}
 pub fn extract_html(html: &str, options: &Options) -> Result<Article, Error> {
     let base = options.base_url.as_deref().and_then(|u| Url::parse(u).ok());
     let config = document_config(options, base.as_ref(), None);
+    let started = std::time::Instant::now();
     let mut doc = HtmlDocument::from_html(html, config).into_inner();
+    log_timing("parse", started.elapsed());
+    let started = std::time::Instant::now();
     resolve_catching_panics(&mut doc);
+    log_timing("resolve", started.elapsed());
     finish(doc, base, options, options.base_url.clone())
+}
+
+/// Phase timings to stderr when `BLITZ_READER_TIMING=1` is set.
+pub(crate) fn log_timing(phase: &str, elapsed: Duration) {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ENABLED.get_or_init(|| std::env::var_os("BLITZ_READER_TIMING").is_some()) {
+        eprintln!("[timing] {phase}: {:.1}ms", elapsed.as_secs_f64() * 1000.0);
+    }
 }
 
 /// Style/layout resolution can panic inside Blitz/Taffy on some real-world
@@ -180,6 +201,35 @@ pub(crate) fn resolve_catching_panics(doc: &mut blitz_dom::BaseDocument) -> bool
         doc.resolve_at_frame_time();
     }))
     .is_ok()
+}
+
+/// One process-wide `FontContext`, cloned per document (the Blitz browser
+/// does the same). Creating one scans the system font collection — with
+/// ~1,900 fonts installed that dominated per-page cost — and Parley's docs
+/// say it is designed as a single global resource.
+fn shared_font_context(system_fonts: bool) -> blitz_dom::FontContext {
+    static WITH_SYSTEM: std::sync::OnceLock<blitz_dom::FontContext> = std::sync::OnceLock::new();
+    static WITHOUT_SYSTEM: std::sync::OnceLock<blitz_dom::FontContext> = std::sync::OnceLock::new();
+    let cell = if system_fonts {
+        &WITH_SYSTEM
+    } else {
+        &WITHOUT_SYSTEM
+    };
+    cell.get_or_init(|| {
+        let mut font_ctx = blitz_dom::FontContext {
+            collection: parley::fontique::Collection::new(parley::fontique::CollectionOptions {
+                shared: true,
+                system_fonts,
+            }),
+            source_cache: parley::fontique::SourceCache::new_shared(),
+        };
+        font_ctx.collection.register_fonts(
+            parley::fontique::Blob::new(std::sync::Arc::new(blitz_dom::BULLET_FONT) as _),
+            None,
+        );
+        font_ctx
+    })
+    .clone()
 }
 
 pub(crate) fn document_config(
@@ -198,6 +248,7 @@ pub(crate) fn document_config(
         net_provider,
         html_parser_provider: Some(std::sync::Arc::new(blitz_html::HtmlProvider)),
         style_threading: StyleThreading::Parallel,
+        font_ctx: Some(shared_font_context(options.system_fonts)),
         ..Default::default()
     }
 }
@@ -233,11 +284,17 @@ fn finish_with_ctx(
     source_url: Option<String>,
 ) -> Result<Article, Error> {
     let body = ctx.body().ok_or(Error::NoContent)?;
+    let started = std::time::Instant::now();
     let meta = metadata::extract(&ctx, body);
+    log_timing("metadata", started.elapsed());
+    let started = std::time::Instant::now();
     let roots = score::select_content_roots(&ctx, body);
+    log_timing("score", started.elapsed());
 
+    let started = std::time::Instant::now();
     let mut converter = markdown::Converter::new(&ctx);
     let mut body_md = converter.convert_roots(&roots);
+    log_timing("convert", started.elapsed());
     if body_md.trim().is_empty() {
         return Err(Error::NoContent);
     }
