@@ -90,30 +90,9 @@ impl ScriptRuntime {
         }
         let __t = std::time::Instant::now();
 
-        Console::register_with_logger(LogCrateLogger, &mut context)
-            .expect("failed to register console");
-
-        // Register boa_runtime's web-API extensions: atob/btoa, TextEncoder/
-        // TextDecoder, structuredClone, queueMicrotask and URL.
-        //
-        // Deliberately NOT registered:
-        // - TimeoutExtension: blitz-vibey-script has its own setTimeout/setInterval/
-        //   requestAnimationFrame implementation integrated with the document's
-        //   event loop and timer thread
-        // - FetchExtension/AbortControllerExtension: fetch should go through
-        //   the embedder's net provider, not an internal HTTP client
-        boa_runtime::register_extensions(
-            (
-                boa_runtime::extensions::Base64Extension,
-                boa_runtime::extensions::EncodingExtension,
-                boa_runtime::extensions::StructuredCloneExtension,
-                boa_runtime::extensions::MicrotaskExtension,
-                boa_runtime::extensions::UrlExtension,
-            ),
-            None,
-            &mut context,
-        )
-        .expect("failed to register boa_runtime extensions");
+        // blitz-reader fork: console + boa_runtime extensions are a
+        // lazy chunk (see bootstrap::LAZY_CHUNKS); pages that touch
+        // none of console/atob/TextEncoder/URL/... pay nothing.
 
         if std::env::var_os("BLITZ_READER_TIMING").is_some() {
             eprintln!(
@@ -181,4 +160,24 @@ impl ScriptRuntime {
     pub fn set_ready_state(&mut self, ready_state: ReadyState) {
         self.ctx.state.borrow_mut().ready_state = ready_state;
     }
+}
+
+/// blitz-reader fork: lazy console + boa_runtime web-API extensions.
+/// Deliberately NOT registered: TimeoutExtension (own timers) and
+/// FetchExtension (fetch goes through the embedder's net provider).
+pub(super) fn install_console_extensions(context: &mut Context) -> boa_engine::JsResult<()> {
+    Console::register_with_logger(LogCrateLogger, context).expect("failed to register console");
+    boa_runtime::register_extensions(
+        (
+            boa_runtime::extensions::Base64Extension,
+            boa_runtime::extensions::EncodingExtension,
+            boa_runtime::extensions::StructuredCloneExtension,
+            boa_runtime::extensions::MicrotaskExtension,
+            boa_runtime::extensions::UrlExtension,
+        ),
+        None,
+        context,
+    )
+    .expect("failed to register boa_runtime extensions");
+    Ok(())
 }

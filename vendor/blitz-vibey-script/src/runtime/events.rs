@@ -276,8 +276,7 @@ impl ScriptRuntime {
 
             for callback in callbacks {
                 any_called = true;
-                if let Err(error) =
-                    callback.call(&current_target, &[event.clone().into()], context)
+                if let Err(error) = callback.call(&current_target, &[event.clone().into()], context)
                 {
                     report_js_error(&ctx, context, "event listener", &error);
                 }

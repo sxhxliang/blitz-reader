@@ -137,14 +137,8 @@ pub(super) fn install_fetch_globals(context: &mut Context) -> JsResult<()> {
             |this, args, protos, context| {
                 require_new(this, context, "Response")?;
                 let (proto, headers_proto) = protos;
-                make_response(
-                    args.first(),
-                    args.get(1),
-                    proto,
-                    headers_proto,
-                    context,
-                )
-                .map(Into::into)
+                make_response(args.first(), args.get(1), proto, headers_proto, context)
+                    .map(Into::into)
             },
             (response_proto.clone(), headers_proto.clone()),
         ),
@@ -279,7 +273,10 @@ fn parse_headers_init(
     if let Ok(array) = JsArray::from_object(obj.clone()) {
         for index in 0..array.length(context)? {
             let pair = array.get(index, context)?;
-            if let Some(pair) = pair.as_object().and_then(|pair| JsArray::from_object(pair).ok()) {
+            if let Some(pair) = pair
+                .as_object()
+                .and_then(|pair| JsArray::from_object(pair).ok())
+            {
                 let name = to_rust_string(&pair.get(0, context)?, context)?;
                 let value = to_rust_string(&pair.get(1, context)?, context)?;
                 append_entry(&mut entries, &name, &value);
@@ -364,8 +361,7 @@ fn headers_for_each(this: &JsValue, args: &[JsValue], context: &mut Context) -> 
         .and_then(JsValue::as_object)
         .filter(|obj| obj.is_callable())
         .ok_or_else(|| {
-            JsNativeError::typ()
-                .with_message("Headers.forEach: callback is not a function")
+            JsNativeError::typ().with_message("Headers.forEach: callback is not a function")
         })?;
     let this_arg = args.get(1).cloned().unwrap_or_default();
     for (name, value) in sorted_entries(this)? {
@@ -564,10 +560,7 @@ fn response_array_buffer(
         Ok(body) => body,
         Err(rejected) => return Ok(rejected),
     };
-    let buffer = JsArrayBuffer::from_byte_block(
-        AlignedVec::from_iter(0, body.bytes()),
-        context,
-    )?;
+    let buffer = JsArrayBuffer::from_byte_block(AlignedVec::from_iter(0, body.bytes()), context)?;
     Ok(JsPromise::resolve(JsValue::from(buffer), context)?.into())
 }
 
@@ -645,7 +638,11 @@ fn fetch_impl(
     let undefined = JsValue::undefined();
     let input = args.first().unwrap_or(&undefined);
     let url_input = match input.as_object() {
-        Some(obj) if obj.has_property(js_string!("url"), context).unwrap_or(false) => {
+        Some(obj)
+            if obj
+                .has_property(js_string!("url"), context)
+                .unwrap_or(false) =>
+        {
             to_rust_string(&obj.get(js_string!("url"), context)?, context)?
         }
         _ => to_rust_string(input, context)?,
@@ -680,7 +677,11 @@ fn fetch_impl(
     };
     let init = boa_engine::object::ObjectInitializer::new(context)
         .property(js_string!("status"), status, Attribute::all())
-        .property(js_string!("statusText"), js_str(status_text), Attribute::all())
+        .property(
+            js_string!("statusText"),
+            js_str(status_text),
+            Attribute::all(),
+        )
         .property(js_string!("url"), js_str(&resolved_url), Attribute::all())
         .build();
     let body = if method == "HEAD" {
@@ -718,8 +719,7 @@ fn fetch_sync(
         None => Url::parse(url_input),
     }
     .map_err(|_| {
-        JsNativeError::typ()
-            .with_message(format!("Failed to parse URL from {url_input}"))
+        JsNativeError::typ().with_message(format!("Failed to parse URL from {url_input}"))
     })?;
     let fetcher =
         fetcher.ok_or_else(|| JsNativeError::typ().with_message("fetch is unavailable"))?;

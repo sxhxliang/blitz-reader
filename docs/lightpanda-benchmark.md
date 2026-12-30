@@ -114,3 +114,11 @@ Blood markdown -j1 为 6.6–6.7s（7.0–7.2ms/页）——顺序档已
 下载 1.0ms、fetch JSON 的 HTTP 往返约 1.1ms（本地 python
 服务器 HTTP/1.0 每请求新建连接，Blood 同样要付）、运行时
 创建 1.2ms、脚本执行约 1.1ms、resolve 0.45ms、提取 0.3ms。
+
+第四轮（2026-12-30 上午）：console 与 boa_runtime 扩展
+（atob/TextEncoder/structuredClone/queueMicrotask/URL）改懒
+chunk，sync fetch 加分阶段计时。940 页顺序 5.34–5.61s
+（5.7–6.0ms/页），交错复测 Blood 7.02s（7.5ms/页），两线程
+4.69s。剩余大头：Boa 上下文创建约 1.0ms、页面下载与 fetch
+JSON 各约 0.9ms（本地服务器新建连接）、脚本+渲染约 1.3ms。
+fat LTO 试编译在沙盒 10 分钟未完成，放弃。

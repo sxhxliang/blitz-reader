@@ -78,6 +78,11 @@ fn lazy_bindings_load_on_access() {
       out.push(document.styleSheets.length);
       out.push(typeof CSSStyleSheet);
       out.push(document.body.getBoundingClientRect().width >= 0);
+      console.log("lazy console");
+      out.push(new URL("https://example.com/a?b=1").hostname);
+      out.push(new TextEncoder().encode("ab").length);
+      out.push(atob(btoa("xy")));
+      out.push(structuredClone({n: 7}).n);
       document.getElementById("root").innerHTML =
         "<article><h1>懒绑定结果</h1><p>" + out.join(" ") +
         " 这是一段足够长的正文，用来确认懒加载的绑定在首次访问时正确安装，" +

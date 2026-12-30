@@ -80,7 +80,8 @@ fn fetch_blocking(
     let client = client.clone();
     let url = url.clone();
     let user_agent = user_agent.to_string();
-    tokio::task::block_in_place(move || {
+    let started = Instant::now();
+    let result = tokio::task::block_in_place(move || {
         handle.block_on(async move {
             let response = client
                 .get(url.clone())
@@ -106,7 +107,9 @@ fn fetch_blocking(
             }
             Ok(String::from_utf8_lossy(&bytes).into_owned())
         })
-    })
+    });
+    log_timing("js sync fetch", started.elapsed());
+    result
 }
 
 /// Execute scripts and pump timers on the virtual clock.
@@ -189,10 +192,10 @@ pub async fn extract_downloaded_js(
     options: &Options,
     client: &reqwest::Client,
 ) -> Result<Article, Error> {
-    // Parse once: ScriptDocument creation builds a Boa runtime (~38ms
-    // in the sandbox), so enumerating external scripts on a throwaway
-    // probe document doubled the JS phase cost. Create the real
-    // document, enumerate, prefetch, then swap in the fetcher.
+    // Parse once: ScriptDocument creation builds a Boa runtime, so
+    // enumerating external scripts on a throwaway probe document
+    // doubled the JS phase cost. Create the real document, enumerate,
+    // prefetch, then swap in the fetcher.
     let provider = crate::fetch::stylesheet_provider(client.clone(), options);
     let config = document_config(options, Some(base), Some(provider));
     let parse_started = Instant::now();

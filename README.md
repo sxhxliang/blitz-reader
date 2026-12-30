@@ -119,8 +119,8 @@ let report = blitz_reader::localize_images(
   24MB→38MB。已补 localStorage/performance/matchMedia/Observer 等
   启动期 shim，外部脚本并行预取、页面 `fetch()`/module import 走共享
   HTTP 客户端，死循环由迭代上限切断。实测 amiibo 940 页本地顺序
-  5.2–5.9s（5.5–6.2ms/页，链接 11,235 条；同条件 Blood Browser
-  markdown -j1 为 7.0–7.2ms/页）——顺序档已低于 Blood。XHR 未实现，
+  5.3–5.6s（5.7–6.0ms/页，链接 11,235 条；同条件交错复测
+  Blood Browser markdown -j1 为 7.0ms/页）——顺序档已低于 Blood。XHR 未实现，
   评估与数字见 `docs/js-evaluation.md`。
 - **Blitz 仍是 beta**（本项目锁定 `=0.3.0-beta.8`）。个别站点的 CSS 会让
   Taffy 布局 panic（实测 github.com）；已用 `catch_unwind` 兜底并降级为

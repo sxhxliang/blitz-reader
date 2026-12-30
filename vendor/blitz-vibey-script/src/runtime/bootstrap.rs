@@ -176,6 +176,19 @@ pub(super) const LAZY_CHUNKS: &[(LazyChunk, &[&str])] = &[
             "Worker",
         ],
     ),
+    (
+        Native(super::install_console_extensions),
+        &[
+            "console",
+            "atob",
+            "btoa",
+            "TextEncoder",
+            "TextDecoder",
+            "structuredClone",
+            "queueMicrotask",
+            "URL",
+        ],
+    ),
 ];
 
 /// Chunk ids referenced by the native stubs below.
@@ -342,11 +355,10 @@ fn document_fonts(this: &JsValue, _args: &[JsValue], context: &mut Context) -> J
         )
         .function(
             NativeFunction::from_fn_ptr(|_, _, context| {
-                Ok(JsPromise::resolve(
-                    JsValue::from(JsArray::from_iter([], context)),
-                    context,
-                )?
-                .into())
+                Ok(
+                    JsPromise::resolve(JsValue::from(JsArray::from_iter([], context)), context)?
+                        .into(),
+                )
             }),
             js_string!("load"),
             0,
@@ -522,7 +534,6 @@ pub(super) fn register_globals(ctx: &DomCtx, base_url: Option<&Url>, context: &m
 }
 
 fn parse_search_params(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-
     let input = args[0].to_string(context)?.to_std_string_lossy();
     let pairs = url::form_urlencoded::parse(input.as_bytes())
         .map(|(name, value)| {
