@@ -108,8 +108,28 @@ let report = blitz_reader::localize_images(
   不拖垮整篇。
 - **抓取**：HTTP 重定向 + `<meta refresh>` 跳转、超时、10MB 上限、
   BOM / Content-Type / `<meta charset>` 编码嗅探（GBK 页面不乱码）。
+  请求带完整的浏览器导航头（`Sec-Fetch-*`、`Upgrade-Insecure-Requests`），
+  撞上已知 WAF 挑战页（掘金 "Please wait"、微信「环境异常」、Cloudflare
+  "Just a moment" 等）或空内容时隔 2 秒、4 秒自动重试，挑战种下的
+  cookie 经共享 jar 带上——这类拦截多为按 IP 间歇触发。
   子资源只抓样式表（带超时和 3MB 上限），图片/字体/iframe 不下载——
   提取只需要它们的 URL 和属性。
+
+## 中文平台实测（2026-12-30，沙盒数据中心 IP）
+
+同批真实文章链接、同一出口 IP，与 Blood Browser、Lightpanda 对照：
+
+| 平台 | blitz-reader | Blood Browser | Lightpanda |
+|---|---|---|---|
+| 微信公众号 | ✅ 11,836 字、10 图（无 JS） | ❌「环境异常」验证页 | ❌ 0 字 |
+| 小红书笔记 | ✅ 全文 + 3 图（App 分享链接） | ⚠️ 只有标题，超时 | ❌ 0 字 |
+| 掘金 | ✅ 全文（导航头 + 挑战重试后连续 3 次成功） | ✅ 全文，90s 超时才返回 | ✅ 全文，5.5s |
+| 知乎专栏 | ❌ 403 | ❌ 落地页文案 | ❌ 落地页文案 |
+| CSDN | ❌ 521 | ❌ 0 字 | ❌ 0 字 |
+
+知乎、CSDN 是 IP 级反爬（数据中心 IP 被硬拦，换引擎、开 JS 都救不了），
+在普通宽带 IP 上预计可用；TLS 指纹模拟（JA3/JA4）未做，本机仍频繁撞
+掘金挑战时再考虑。
 
 ## 已知限制
 
