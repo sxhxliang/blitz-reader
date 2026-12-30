@@ -44,6 +44,42 @@ pub(crate) fn shared_client() -> reqwest::Client {
 /// Download `url` and extract its article. Must be called inside a Tokio
 /// runtime (the stylesheet provider spawns tasks).
 pub async fn extract_url(url: &str, options: &Options) -> Result<Article, Error> {
+    // WAF challenge pages (Juejin "Please wait…", WeChat 环境异常,
+    // Cloudflare interstitials) are often intermittent per-IP: the same
+    // URL may serve the article seconds later, and any cookie the
+    // challenge set rides along in the shared jar. Retry twice with
+    // backoff before giving the caller a placeholder.
+    let mut attempt = 0;
+    loop {
+        let result = extract_url_once(url, options).await;
+        let challenged = match &result {
+            Ok(article) => looks_like_challenge(&article.markdown),
+            Err(Error::NoContent) => true,
+            Err(_) => false,
+        };
+        if !challenged || attempt >= 2 {
+            return result;
+        }
+        attempt += 1;
+        tokio::time::sleep(Duration::from_secs(2 * attempt)).await;
+    }
+}
+
+fn looks_like_challenge(markdown: &str) -> bool {
+    markdown.chars().count() < 2000
+        && [
+            "Please wait",
+            "环境异常",
+            "完成验证后即可继续访问",
+            "Just a moment",
+            "Checking your browser",
+            "Verify you are human",
+        ]
+        .iter()
+        .any(|marker| markdown.contains(marker))
+}
+
+async fn extract_url_once(url: &str, options: &Options) -> Result<Article, Error> {
     let parsed = Url::parse(url).map_err(|_| Error::InvalidUrl(url.to_string()))?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(Error::InvalidUrl(url.to_string()));
@@ -66,6 +102,13 @@ pub async fn extract_url(url: &str, options: &Options) -> Result<Article, Error>
                 "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
             )
             .header(reqwest::header::ACCEPT_LANGUAGE, &options.accept_language)
+            // Navigation headers a real browser sends; their absence is
+            // an easy bot signal for WAFs (Juejin/ByteDance, Cloudflare).
+            .header("sec-fetch-dest", "document")
+            .header("sec-fetch-mode", "navigate")
+            .header("sec-fetch-site", "none")
+            .header("sec-fetch-user", "?1")
+            .header("upgrade-insecure-requests", "1")
             .send()
             .await
             .map_err(|e| Error::Network(e.to_string()))?;
