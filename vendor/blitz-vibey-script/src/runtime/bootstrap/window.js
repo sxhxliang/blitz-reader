@@ -37,9 +37,4 @@
             forward() {},
         };
     }
-
-    if (typeof globalThis.queueMicrotask !== "function") {
-        globalThis.queueMicrotask = function (callback) {
-            Promise.resolve().then(callback);
-        };
-    }
+    // `queueMicrotask` comes from boa_runtime's MicrotaskExtension.

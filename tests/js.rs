@@ -97,3 +97,114 @@ fn lazy_bindings_load_on_access() {
         article.markdown
     );
 }
+
+#[test]
+fn lazy_shims_and_native_fetch() {
+    // Shims (localStorage/performance/...), history, document.fonts,
+    // classList/dataset, CSS.escape and el.style are lazy/native in the
+    // vendored runtime; fetch/Headers/Response are native. First access
+    // must install each with the same surface as before.
+    let html = r#"<html><head><title>lazy2</title></head>
+    <body><div id="root" class="a">占位</div><script>
+      var out = [];
+      localStorage.setItem("k", "v");
+      out.push(localStorage.getItem("k"));
+      out.push(typeof performance.now());
+      out.push(matchMedia("(min-width: 1px)").matches);
+      out.push(typeof IntersectionObserver);
+      out.push(typeof Worker);
+      out.push(typeof queueMicrotask);
+      history.pushState({}, "", "/next");
+      out.push(location.pathname);
+      out.push(document.fonts.status);
+      out.push(document.fonts.check("12px serif"));
+      var root = document.getElementById("root");
+      root.classList.add("b");
+      out.push(root.className);
+      root.dataset.fooBar = "x";
+      out.push(root.getAttribute("data-foo-bar"));
+      out.push(CSS.escape("a.b"));
+      root.style.color = "red";
+      out.push(root.style.color);
+      out.push("color" in root.style);
+      out.push(getComputedStyle(root).color);
+      var h = new Headers([["X-A", "1"], ["x-a", "2"], ["B", "3"]]);
+      out.push(h.get("x-a"));
+      out.push([...h.keys()].join(","));
+      out.push(h instanceof Headers);
+      var r = new Response('{"n": 42}', { status: 201, headers: h });
+      out.push(r.status, r.ok, r.headers.get("b"), r instanceof Response);
+      var clone = r.clone();
+      (async function () {
+        var data = await r.json();
+        out.push(data.n, r.bodyUsed);
+        out.push(await clone.text());
+        var fetched = await fetch("data:application/json,%7B%22m%22%3A7%7D");
+        out.push(fetched.status, (await fetched.json()).m);
+        root.innerHTML =
+          "<article><h1>懒绑定二</h1><p>" + out.join(" ") +
+          " 这是一段足够长的正文，用来确认懒加载与原生 fetch 在首次访问时正确安装，" +
+          "并且提取器能拿到脚本渲染后的内容。继续补充细节让它更像文章。</p></article>";
+      })();
+    </script></body></html>"#;
+    let options = Options {
+        javascript: JsMode::Always,
+        base_url: Some("https://example.com/post".into()),
+        ..Default::default()
+    };
+    let article = extract_html(html, &options).expect("extract");
+    assert!(
+        article.markdown.contains(
+            "v number false function function function /next loaded true a b x a\\\\.b \
+             red true rgb(255, 0, 0) 1, 2 b,x-a true 201 true 3 true 42 true \
+             {\"n\": 42} 200 7"
+        ),
+        "{}",
+        article.markdown
+    );
+}
+
+#[test]
+fn event_listeners_still_fire() {
+    // Event objects are only constructed when a listener runs (the
+    // no-listener path must not load the interfaces chunk); listeners
+    // for DOMContentLoaded/load and onload must still fire, and
+    // stopPropagation must still stop the bubble to window listeners.
+    let html = r#"<html><head><title>events</title></head>
+    <body><div id="root">占位</div><script>
+      var out = [];
+      window.addEventListener("DOMContentLoaded", function () {
+        out.push("window-dcl");
+      });
+      document.addEventListener("DOMContentLoaded", function (e) {
+        out.push("dcl:" + e.type + ":" + (e.target === document));
+        e.stopPropagation();
+      });
+      window.addEventListener("load", function () { out.push("load"); });
+      window.onload = function () { out.push("onload"); };
+      setTimeout(function () {
+        document.getElementById("root").innerHTML =
+          "<article><h1>事件结果</h1><p>" + out.join(" ") +
+          " 这是一段足够长的正文，用来确认事件监听在懒构造事件对象后仍然触发，" +
+          "并且提取器能拿到脚本渲染后的内容。继续补充细节让它更像文章。</p></article>";
+      }, 10);
+    </script></body></html>"#;
+    let options = Options {
+        javascript: JsMode::Always,
+        base_url: Some("https://example.com/".into()),
+        ..Default::default()
+    };
+    let article = extract_html(html, &options).expect("extract");
+    assert!(
+        article
+            .markdown
+            .contains("dcl:DOMContentLoaded:true load onload"),
+        "{}",
+        article.markdown
+    );
+    assert!(
+        !article.markdown.contains("window-dcl"),
+        "{}",
+        article.markdown
+    );
+}

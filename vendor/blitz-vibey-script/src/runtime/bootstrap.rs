@@ -1,8 +1,9 @@
-//! Global registration and the ordered JavaScript bootstrap.
+//! Global registration and the lazy JavaScript bootstrap.
 
-use boa_engine::object::ObjectInitializer;
-use boa_engine::property::Attribute;
-use boa_engine::{Context, JsResult, JsString, JsValue, NativeFunction, js_string};
+use boa_engine::object::builtins::{JsArray, JsPromise};
+use boa_engine::object::{FunctionObjectBuilder, JsObject, ObjectInitializer};
+use boa_engine::property::{Attribute, PropertyDescriptor, PropertyKey};
+use boa_engine::{Context, JsResult, JsString, JsValue, NativeFunction, Source, js_string};
 use url::Url;
 
 use super::{css, events, fetch, timers, window};
@@ -12,19 +13,34 @@ use crate::state::DomCtx;
 // blitz-reader fork: lazy bindings. Parsing+executing the full JS
 // bootstrap cost ~35ms per page in the sandbox, of which the CSSOM
 // stylesheet API (22KB) and geometry interfaces (48KB) were ~70% and
-// are rarely touched by article pages. They are installed as lazy
-// global getters instead: first access evaluates the chunk (which
-// replaces the getter with the real value). Native helpers that call
-// `__blitz_style_sheets` / `__blitz_sheet_for_node` through the
-// global object trigger the same path. `getBoundingClientRect`
-// returns the native plain rect until geometry loads.
-pub(super) const LAZY_CHUNKS: &[(&str, &[&str])] = &[
+// are rarely touched by article pages. Every JS bootstrap chunk is
+// installed as lazy global getters instead: first access evaluates
+// the chunk (which replaces the getter with the real value). Native
+// helpers that call `__blitz_style_sheets` / `__blitz_sheet_for_node`
+// through the global object trigger the same path.
+// `getBoundingClientRect` returns the native plain rect until
+// geometry loads. Nothing is evaluated eagerly: even the getters are
+// installed natively (see `install_lazy_bindings`), because parsing
+// the installer script itself cost ~0.8ms per page.
+/// How a lazy chunk installs itself on first access. Most chunks are
+/// JavaScript source; `fetch` is native because parsing its JS
+/// implementation (classes, private fields, generators) cost ~1.5ms
+/// on every page that fetched anything, while building the same
+/// surface natively costs microseconds.
+pub(super) enum LazyChunk {
+    Js(&'static str),
+    Native(fn(&mut Context) -> JsResult<()>),
+}
+
+use LazyChunk::{Js, Native};
+
+pub(super) const LAZY_CHUNKS: &[(LazyChunk, &[&str])] = &[
     (
-        concat!(
+        Js(concat!(
             "(function () {\n",
             include_str!("bootstrap/stylesheets.js"),
             "\n})();\n"
-        ),
+        )),
         &[
             "CSSStyleSheet",
             "StyleSheet",
@@ -37,29 +53,25 @@ pub(super) const LAZY_CHUNKS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        concat!(
+        Js(concat!(
             "(function () {\n",
             include_str!("bootstrap/url_search_params.js"),
             "\n})();\n"
-        ),
+        )),
         &["URLSearchParams"],
     ),
     (
-        concat!(
-            "(function () {\n",
-            include_str!("bootstrap/fetch.js"),
-            "\n})();\n"
-        ),
+        Native(fetch::install_fetch_globals),
         &["fetch", "Headers", "Response"],
     ),
     (
-        concat!(
+        Js(concat!(
             "(function () {\n",
             include_str!("bootstrap/interfaces.js"),
             "\n",
             include_str!("bootstrap/node_constants.js"),
             "\n})();\n"
-        ),
+        )),
         &[
             "Node",
             "Document",
@@ -97,31 +109,31 @@ pub(super) const LAZY_CHUNKS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        concat!(
+        Js(concat!(
             "(function () {\n",
             include_str!("bootstrap/style.js"),
             "\n})();\n"
-        ),
+        )),
         &["__blitz_wrap_style"],
     ),
     (
-        concat!(
+        Js(concat!(
             "(function () {\n",
             include_str!("bootstrap/dom_exception.js"),
             "\n})();\n"
-        ),
+        )),
         &["DOMException"],
     ),
     (
-        concat!(
+        Js(concat!(
             "(function () {\n",
             include_str!("bootstrap/css.js"),
             "\n})();\n"
-        ),
+        )),
         &["__blitz_css_escape_chunk"],
     ),
     (
-        include_str!("../geometry.js"),
+        Js(include_str!("../geometry.js")),
         &[
             "DOMPoint",
             "DOMPointReadOnly",
@@ -139,98 +151,247 @@ pub(super) const LAZY_CHUNKS: &[(&str, &[&str])] = &[
             "MessagePort",
         ],
     ),
+    (
+        Js(concat!(
+            "(function () {\n",
+            include_str!("bootstrap/window.js"),
+            "\n})();\n"
+        )),
+        &["history"],
+    ),
+    (
+        Js(concat!(
+            "(function () {\n",
+            include_str!("bootstrap/shims.js"),
+            "\n})();\n"
+        )),
+        &[
+            "localStorage",
+            "sessionStorage",
+            "performance",
+            "matchMedia",
+            "IntersectionObserver",
+            "MutationObserver",
+            "ResizeObserver",
+            "Worker",
+        ],
+    ),
 ];
 
-/// Installs the lazy getters; `__blitz_load_lazy_chunk(id)` is the
-/// native that evaluates a chunk on first access.
-pub(super) const LAZY_INSTALL_JS: &str = r#"
-(function () {
-  var chunks = [
-    ["CSSStyleSheet","StyleSheet","StyleSheetList","CSSRule","CSSRuleList",
-     "MediaList","__blitz_style_sheets","__blitz_sheet_for_node"],
-    ["URLSearchParams"],
-    ["fetch","Headers","Response"],
-    ["Node","Document","HTMLDocument","Window","Element","HTMLElement",
-     "EventTarget","CharacterData","Text","Comment","DocumentFragment",
-     "HTMLInputElement","HTMLTextAreaElement","HTMLSelectElement",
-     "HTMLButtonElement","HTMLAnchorElement","HTMLIFrameElement",
-     "HTMLImageElement","SVGElement","Event","CustomEvent","UIEvent",
-     "MouseEvent","PointerEvent","KeyboardEvent","InputEvent",
-     "CompositionEvent","FocusEvent","SubmitEvent","AnimationEvent",
-     "TransitionEvent","ClipboardEvent","DataTransfer"],
-    ["__blitz_wrap_style"],
-    ["DOMException"],
-    ["__blitz_css_escape_chunk"],
-    ["DOMPoint","DOMPointReadOnly","DOMRect","DOMRectReadOnly","DOMRectList",
-     "DOMQuad","DOMMatrix","DOMMatrixReadOnly","SVGPoint","SVGRect",
-     "SVGMatrix","WebKitCSSMatrix","MessageChannel","MessagePort"]
-  ];
-  chunks.forEach(function (names, id) {
-    names.forEach(function (name) {
-      if (name in globalThis) return;
-      Object.defineProperty(globalThis, name, {
-        configurable: true,
-        enumerable: false,
-        get: function () {
-          names.forEach(function (n) { delete globalThis[n]; });
-          __blitz_load_lazy_chunk(id);
-          return globalThis[name];
-        },
-        set: function (value) {
-          Object.defineProperty(globalThis, name, {
-            value: value, writable: true, configurable: true, enumerable: true
-          });
-        }
-      });
-    });
-  });
-})();
-"#;
+/// Chunk ids referenced by the native stubs below.
+const CHUNK_INTERFACES: usize = 3;
+const CHUNK_CSS_ESCAPE: usize = 6;
 
-// Concatenate into one IIFE to preserve shared lexical bindings, installation
-// order, and short-circuiting on errors. The stylesheet chunk is lazy
-// (see LAZY_CHUNKS above).
-pub(super) const BOOTSTRAP_JS: &str = concat!(
-    "
-(function () {
-",
-    include_str!("bootstrap/window.js"),
-    "
-",
-    include_str!("bootstrap/fonts.js"),
-    "
-",
-    // classList/dataset live in the lazy interfaces chunk; install
-    // self-replacing stubs so first property access loads it.
-    r#"
-    if (document.documentElement) {
-      var __elementProto = Object.getPrototypeOf(document.documentElement);
-      ["classList", "dataset"].forEach(function (name) {
-        Object.defineProperty(__elementProto, name, {
-          configurable: true,
-          get: function () {
-            delete __elementProto.classList;
-            delete __elementProto.dataset;
-            __blitz_load_lazy_chunk(3);
-            return this[name];
-          }
-        });
-      });
-    }
-    if (typeof CSS === "object" && typeof CSS.escape !== "function") {
-      Object.defineProperty(CSS, "escape", {
-        configurable: true,
-        get: function () {
-          delete CSS.escape;
-          __blitz_load_lazy_chunk(6);
-          return CSS.escape;
+/// Evaluate a lazy chunk by id. The caller deletes the chunk's lazy
+/// properties first, so the chunk's own `globalThis.X = ...`
+/// assignments land normally.
+fn load_chunk(context: &mut Context, id: usize) -> JsResult<()> {
+    match LAZY_CHUNKS.get(id) {
+        Some((Js(source), _)) => {
+            context.eval(Source::from_bytes(source))?;
         }
-      });
+        Some((Native(install), _)) => install(context)?,
+        None => {}
     }
-    "#,
-    "})();
-",
-);
+    Ok(())
+}
+
+fn define_lazy_accessor(
+    obj: &JsObject,
+    name: &'static str,
+    getter: NativeFunction,
+    context: &mut Context,
+) {
+    let getter_fn = FunctionObjectBuilder::new(context.realm(), getter)
+        .name(JsString::from(format!("get {name}")))
+        .length(0)
+        .build();
+    // Assignment before first access replaces the lazy accessor with a
+    // plain data property (a page polyfilling the API itself).
+    let setter_fn = FunctionObjectBuilder::new(
+        context.realm(),
+        NativeFunction::from_copy_closure(move |this, args, context| {
+            let value = args.first().cloned().unwrap_or_default();
+            if let Some(obj) = this.as_object() {
+                obj.define_property_or_throw(
+                    PropertyKey::from(JsString::from(name)),
+                    PropertyDescriptor::builder()
+                        .value(value)
+                        .writable(true)
+                        .enumerable(true)
+                        .configurable(true)
+                        .build(),
+                    context,
+                )?;
+            }
+            Ok(JsValue::undefined())
+        }),
+    )
+    .name(JsString::from(format!("set {name}")))
+    .length(1)
+    .build();
+    obj.define_property_or_throw(
+        PropertyKey::from(JsString::from(name)),
+        PropertyDescriptor::builder()
+            .get(getter_fn)
+            .set(setter_fn)
+            .enumerable(false)
+            .configurable(true)
+            .build(),
+        context,
+    )
+    .expect("failed to define lazy accessor");
+}
+
+/// Install the lazy bootstrap: a getter per chunk global, plus the
+/// `classList`/`dataset`/`CSS.escape`/`document.fonts` stubs whose
+/// real implementations live in chunks (or, for fonts, are built
+/// natively on first access). Runs after `register_globals` and
+/// evaluates no JavaScript.
+pub(super) fn install_lazy_bindings(ctx: &DomCtx, context: &mut Context) {
+    let global = context.global_object();
+    for (id, (_, names)) in LAZY_CHUNKS.iter().enumerate() {
+        for &name in *names {
+            let key = PropertyKey::from(JsString::from(name));
+            if global.has_property(key, context).unwrap_or(true) {
+                continue;
+            }
+            define_lazy_accessor(
+                &global,
+                name,
+                NativeFunction::from_copy_closure(move |_this, _args, context| {
+                    let global = context.global_object();
+                    for &n in LAZY_CHUNKS[id].1 {
+                        let _ = global.delete_property_or_throw(JsString::from(n), context);
+                    }
+                    load_chunk(context, id)?;
+                    global.get(JsString::from(name), context)
+                }),
+                context,
+            );
+        }
+    }
+
+    // classList/dataset live in the lazy interfaces chunk; the stubs
+    // delete themselves, load it, and re-read the property.
+    let element_proto = ctx.state.borrow().protos().element.clone();
+    for name in ["classList", "dataset"] {
+        define_lazy_accessor(
+            &element_proto,
+            name,
+            NativeFunction::from_copy_closure(move |this, _args, context| {
+                let proto = crate::dom::dom_ctx(context)?
+                    .state
+                    .borrow()
+                    .protos()
+                    .element
+                    .clone();
+                for n in ["classList", "dataset"] {
+                    let _ = proto.delete_property_or_throw(JsString::from(n), context);
+                }
+                load_chunk(context, CHUNK_INTERFACES)?;
+                this.as_object()
+                    .map(|obj| obj.get(JsString::from(name), context))
+                    .transpose()
+                    .map(|value| value.unwrap_or_default())
+            }),
+            context,
+        );
+    }
+
+    // `CSS.escape` lives in its own chunk.
+    if let Ok(css) = global.get(js_string!("CSS"), context)
+        && let Some(css) = css.as_object()
+    {
+        define_lazy_accessor(
+            &css,
+            "escape",
+            NativeFunction::from_copy_closure(move |this, _args, context| {
+                if let Some(css) = this.as_object() {
+                    let _ = css.delete_property_or_throw(js_string!("escape"), context);
+                }
+                load_chunk(context, CHUNK_CSS_ESCAPE)?;
+                this.as_object()
+                    .map(|obj| obj.get(js_string!("escape"), context))
+                    .transpose()
+                    .map(|value| value.unwrap_or_default())
+            }),
+            context,
+        );
+    }
+
+    // `document.fonts` (FontFaceSet stub: all fonts report as loaded),
+    // built natively on first access and cached as an own property.
+    let document_proto = ctx.state.borrow().protos().document.clone();
+    define_lazy_accessor(
+        &document_proto,
+        "fonts",
+        NativeFunction::from_fn_ptr(document_fonts),
+        context,
+    );
+}
+
+fn document_fonts(this: &JsValue, _args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let font_face_set = ObjectInitializer::new(context)
+        .property(js_string!("status"), js_string!("loaded"), Attribute::all())
+        .property(js_string!("size"), 0, Attribute::all())
+        .function(
+            NativeFunction::from_fn_ptr(|_, _, _| Ok(JsValue::from(true))),
+            js_string!("check"),
+            0,
+        )
+        .function(
+            NativeFunction::from_fn_ptr(|_, _, context| {
+                Ok(JsPromise::resolve(
+                    JsValue::from(JsArray::from_iter([], context)),
+                    context,
+                )?
+                .into())
+            }),
+            js_string!("load"),
+            0,
+        )
+        .function(
+            NativeFunction::from_fn_ptr(|_, _, _| Ok(JsValue::undefined())),
+            js_string!("forEach"),
+            0,
+        )
+        .function(
+            NativeFunction::from_fn_ptr(|_, _, _| Ok(JsValue::undefined())),
+            js_string!("addEventListener"),
+            0,
+        )
+        .function(
+            NativeFunction::from_fn_ptr(|_, _, _| Ok(JsValue::undefined())),
+            js_string!("removeEventListener"),
+            0,
+        )
+        .function(
+            NativeFunction::from_fn_ptr(|_, _, _| Ok(JsValue::from(true))),
+            js_string!("dispatchEvent"),
+            0,
+        )
+        .build();
+    let ready = JsPromise::resolve(font_face_set.clone(), context)?;
+    font_face_set
+        .set(js_string!("ready"), ready, false, context)
+        .expect("failed to set document.fonts.ready");
+    if let Some(document) = this.as_object() {
+        document
+            .define_property_or_throw(
+                PropertyKey::from(js_string!("fonts")),
+                PropertyDescriptor::builder()
+                    .value(font_face_set.clone())
+                    .writable(true)
+                    .enumerable(true)
+                    .configurable(true)
+                    .build(),
+                context,
+            )
+            .expect("failed to cache document.fonts");
+    }
+    Ok(font_face_set.into())
+}
 
 pub(super) fn register_globals(ctx: &DomCtx, base_url: Option<&Url>, context: &mut Context) {
     register_global_fn(
@@ -299,9 +460,6 @@ pub(super) fn register_globals(ctx: &DomCtx, base_url: Option<&Url>, context: &m
     // Embedder message channel (see `ScriptDocument::take_messages`)
     register_global_fn(context, "__blitz_send_message", 1, window::send_message);
 
-    // Synchronous resource fetch backing the bootstrap's `fetch()`
-    register_global_fn(context, "__blitz_fetch_sync", 1, fetch::fetch_sync);
-
     // CSS property support check, used by the style Proxy's `has` trap
     register_global_fn(
         context,
@@ -346,7 +504,8 @@ pub(super) fn register_globals(ctx: &DomCtx, base_url: Option<&Url>, context: &m
     register_global_fn(context, "scrollTo", 2, window::window_scroll_to);
     register_global_fn(context, "scrollBy", 2, window::window_scroll_by);
 
-    // The `CSS` namespace object. `CSS.escape` is defined in the JS bootstrap.
+    // The `CSS` namespace object. `CSS.escape` is a lazy chunk stub
+    // installed by `install_lazy_bindings`.
     let css_namespace = ObjectInitializer::new(context)
         .function(
             NativeFunction::from_fn_ptr(css::css_supports),
@@ -363,7 +522,6 @@ pub(super) fn register_globals(ctx: &DomCtx, base_url: Option<&Url>, context: &m
 }
 
 fn parse_search_params(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
-    use boa_engine::object::builtins::JsArray;
 
     let input = args[0].to_string(context)?.to_std_string_lossy();
     let pairs = url::form_urlencoded::parse(input.as_bytes())
@@ -381,7 +539,7 @@ fn parse_search_params(_: &JsValue, args: &[JsValue], context: &mut Context) -> 
     Ok(JsArray::from_iter(pairs, context).into())
 }
 
-fn register_global(context: &mut Context, name: &str, value: JsValue) {
+pub(super) fn register_global(context: &mut Context, name: &str, value: JsValue) {
     context
         .register_global_property(
             JsString::from(name),
@@ -396,9 +554,6 @@ fn register_global_accessor(
     name: &str,
     getter: fn(&JsValue, &[JsValue], &mut Context) -> JsResult<JsValue>,
 ) {
-    use boa_engine::object::FunctionObjectBuilder;
-    use boa_engine::property::{PropertyDescriptor, PropertyKey};
-
     let getter_fn =
         FunctionObjectBuilder::new(context.realm(), NativeFunction::from_fn_ptr(getter))
             .name(JsString::from(format!("get {name}")))
@@ -433,17 +588,17 @@ fn register_global_fn(
         .expect("failed to register global function");
 }
 
-/// blitz-reader fork: evaluate a lazy bootstrap chunk by id. The JS
-/// getter has already deleted the chunk's lazy properties, so the
-/// chunk's own `globalThis.X = ...` assignments land normally.
+/// blitz-reader fork: evaluate a lazy bootstrap chunk by id. The
+/// native getters delete the chunk's lazy properties themselves; this
+/// entry point remains for embedder/bootstrap compatibility.
 fn load_lazy_chunk(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let id = args
         .first()
         .map(|v| v.to_number(context))
         .transpose()?
         .unwrap_or(-1.0);
-    if let Some((source, _)) = LAZY_CHUNKS.get(id as usize) {
-        context.eval(boa_engine::Source::from_bytes(source))?;
+    if id >= 0.0 {
+        load_chunk(context, id as usize)?;
     }
     Ok(JsValue::undefined())
 }

@@ -113,14 +113,14 @@ let report = blitz_reader::localize_images(
 - **JavaScript 默认不执行**，`js` feature 构建后可用 `--js` 开启
   （`JsMode::Auto`：正文太少时才跑脚本重提，SSR 页零成本；`--js-always`
   总是先跑）。引擎是 Boa（`blitz-vibey-script` 的本地 fork 在 `vendor/`，
-  做了懒绑定：CSSOM/geometry/fetch/URLSearchParams 首次访问才安装；
+  做了懒绑定：CSSOM/geometry/URLSearchParams/history/shim 首次访问才
+  解析，fetch/Headers/Response 为原生实现、同样懒安装；
   blitz 三件套仍由 `[patch.crates-io]` 钉住同一 git rev），二进制 strip 后
   24MB→38MB。已补 localStorage/performance/matchMedia/Observer 等
   启动期 shim，外部脚本并行预取、页面 `fetch()`/module import 走共享
   HTTP 客户端，死循环由迭代上限切断。实测 amiibo 940 页本地顺序
-  12.3s（13.1ms/页，链接 11,235 条与 Blood/Lightpanda 一致；
-  两线程并行 9.9s）——单篇
-  导入够用，批量爬取仍远慢于 Blood Browser 的 7ms/页。XHR 未实现，
+  5.2–5.9s（5.5–6.2ms/页，链接 11,235 条；同条件 Blood Browser
+  markdown -j1 为 7.0–7.2ms/页）——顺序档已低于 Blood。XHR 未实现，
   评估与数字见 `docs/js-evaluation.md`。
 - **Blitz 仍是 beta**（本项目锁定 `=0.3.0-beta.8`）。个别站点的 CSS 会让
   Taffy 布局 panic（实测 github.com）；已用 `catch_unwind` 兜底并降级为

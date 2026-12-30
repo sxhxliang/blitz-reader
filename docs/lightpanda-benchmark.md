@@ -92,3 +92,25 @@ features（去掉 Temporal/Float16/xsum），CSR 壳跳过无 JS 首遍，
 load.js、fetch JSON、DOM 渲染）、提取 0.3ms。顺序档与 Blood
 7.3ms/页差 1.8 倍，差距在 Boa 解释执行本身；吞吐档两线程
 10.5ms/页。
+
+第三轮优化（2026-12-30）：把「JS 执行+pump 8ms」拆细后发现大头
+不是 Boa 解释 load.js（解析+定义 0.4ms、DOM 更新 0.26ms、
+fetch+JSON 0.28ms），而是三处懒绑定的漏网与每页必付的解析：
+(1) pump 首次 poll 2.4ms——img 的 error 事件无监听也要构造 JS
+事件对象，构造时解析全局 `Event` 触发 interfaces 懒 chunk
+（6.8KB）整段解析；改成有监听才构造事件对象，pump 降到
+0.005ms。(2) fetch chunk 首触 1.5ms——fetch/Headers/Response 改
+原生实现、仍懒安装，首触 0.07ms。(3) 每页必付的 bootstrap
+eval（window+fonts 1.0ms）、懒 getter 安装脚本（0.8ms）、
+prelude shim（0.75ms）：history/shim 改懒 chunk、document.fonts
+原生懒构造、getter 与 classList/dataset/CSS.escape stub 全部
+原生安装，运行时创建 3.5ms→1.2ms。另修 `el.style` 首触
+17ms：style chunk 不再给原型装约 1,200 个 CSS 属性访问器，
+Proxy trap 本就能映射 camelCase。940 页顺序 12.32s→5.2–5.9s
+（5.5–6.2ms/页，中位约 5ms，链接仍 11,235），同条件交错复测
+Blood markdown -j1 为 6.6–6.7s（7.0–7.2ms/页）——顺序档已
+低于 Blood，不需要跨页复用 Boa 上下文（其收益上限只剩运行时
+创建约 1.2ms，且全局/原型污染无法干净隔离）。剩余构成约：
+下载 1.0ms、fetch JSON 的 HTTP 往返约 1.1ms（本地 python
+服务器 HTTP/1.0 每请求新建连接，Blood 同样要付）、运行时
+创建 1.2ms、脚本执行约 1.1ms、resolve 0.45ms、提取 0.3ms。

@@ -96,6 +96,35 @@ fn dispatch_error_event(ctx: &DomCtx, context: &mut Context, error: &JsError) {
     }
 }
 
+/// Construct the JS event object on first use during a dispatch, and
+/// publish it as `window.event` for the duration (the old IE-style API:
+/// listeners written against `window.event.keyCode` rather than the
+/// argument). `previous_event` records what to restore afterwards.
+fn ensure_event(
+    make_event: &mut Option<impl FnOnce(&DomCtx, &JsValue, &mut Context) -> JsObject>,
+    event_obj: &mut Option<JsObject>,
+    previous_event: &mut Option<JsValue>,
+    ctx: &DomCtx,
+    target_id: NodeId,
+    context: &mut Context,
+) -> JsObject {
+    if let Some(event) = event_obj {
+        return event.clone();
+    }
+    let target: JsValue = node_wrapper(ctx, target_id, context).into();
+    let make = make_event.take().expect("make_event used once");
+    let event = make(ctx, &target, context);
+    let window = context.global_object();
+    *previous_event = Some(
+        window
+            .get(JsString::from("event"), context)
+            .unwrap_or(JsValue::undefined()),
+    );
+    crate::dom::define_value(&window, "event", event.clone().into(), context);
+    *event_obj = Some(event.clone());
+    event
+}
+
 impl ScriptRuntime {
     /// Install the `<body onload="...">` attribute (if any) as the window's
     /// `load` event handler, per the HTML spec (event handler attributes on
@@ -180,45 +209,21 @@ impl ScriptRuntime {
         let context = &mut self.context;
         let on_name = JsString::from(format!("on{name}"));
 
-        // Fast path: bail if no listener of this type could possibly be registered
-        let may_have_listeners = {
-            let state = ctx.state.borrow();
-            let registry_hit = chain.iter().any(|node_id| {
-                state
-                    .node_listeners
-                    .get(node_id)
-                    .and_then(|map| map.get(name))
-                    .is_some_and(|listeners| !listeners.is_empty())
-            }) || state
-                .window_listeners
-                .get(name)
-                .is_some_and(|listeners| !listeners.is_empty());
-            // `on<event>` handlers can only exist on nodes that script has touched
-            // (i.e. nodes with a cached wrapper)
-            let wrapper_hit = chain
-                .iter()
-                .any(|node_id| state.node_wrappers.contains_key(node_id));
-            registry_hit || wrapper_hit
-        };
-        if !may_have_listeners {
-            return false;
-        }
-
-        let target: JsValue = node_wrapper(&ctx, chain[0], context).into();
-        let event_obj = make_event(&ctx, &target, context);
-
-        // `window.event`: the event being dispatched is readable from the global
-        // object for the duration of the dispatch, for listeners written against
-        // the old IE-style API (`window.event.keyCode`) rather than the argument.
-        let window = context.global_object();
-        let previous_event = window
-            .get(JsString::from("event"), context)
-            .unwrap_or(JsValue::undefined());
-        crate::dom::define_value(&window, "event", event_obj.clone().into(), context);
-        let event_ref = |event_obj: &JsObject, f: &dyn Fn(&EventRef) -> bool| -> bool {
+        // The JS event object is only constructed when a listener actually
+        // runs. Constructing it eagerly is not just wasteful: for
+        // load/error/selectionchange it resolves the global `Event`
+        // interface, which in this fork is a lazy bootstrap chunk, so every
+        // page with an <img> paid ~2.3ms parsing the interfaces chunk in
+        // the first poll() even with no listeners registered. With no
+        // listener the object (and `window.event`) is unobservable, and
+        // preventDefault/stopPropagation cannot have been called.
+        let mut make_event = Some(make_event);
+        let mut event_obj: Option<JsObject> = None;
+        let mut previous_event: Option<JsValue> = None;
+        let event_flag = |event_obj: &Option<JsObject>, f: &dyn Fn(&EventRef) -> bool| -> bool {
             event_obj
-                .downcast_ref::<EventRef>()
-                .map(|event| f(&event))
+                .as_ref()
+                .and_then(|obj| obj.downcast_ref::<EventRef>().map(|event| f(&event)))
                 .unwrap_or(false)
         };
 
@@ -258,33 +263,36 @@ impl ScriptRuntime {
                 continue;
             }
 
+            let event = ensure_event(
+                &mut make_event,
+                &mut event_obj,
+                &mut previous_event,
+                &ctx,
+                chain[0],
+                context,
+            );
             let current_target: JsValue = node_wrapper(&ctx, node_id, context).into();
-            crate::dom::define_value(&event_obj, "currentTarget", current_target.clone(), context);
+            crate::dom::define_value(&event, "currentTarget", current_target.clone(), context);
 
             for callback in callbacks {
                 any_called = true;
                 if let Err(error) =
-                    callback.call(&current_target, &[event_obj.clone().into()], context)
+                    callback.call(&current_target, &[event.clone().into()], context)
                 {
                     report_js_error(&ctx, context, "event listener", &error);
                 }
-                if event_ref(&event_obj, &|event| event.stopped_immediate.get()) {
+                if event_flag(&event_obj, &|event| event.stopped_immediate.get()) {
                     break 'chain;
                 }
             }
 
-            if !bubbles || event_ref(&event_obj, &|event| event.stopped.get()) {
+            if !bubbles || event_flag(&event_obj, &|event| event.stopped.get()) {
                 break;
             }
         }
 
-        let restore_event = |context: &mut Context| {
-            let window = context.global_object();
-            crate::dom::define_value(&window, "event", previous_event.clone(), context);
-        };
-
         // Window-level listeners
-        if bubbles && !event_ref(&event_obj, &|event| event.stopped.get()) {
+        if bubbles && !event_flag(&event_obj, &|event| event.stopped.get()) {
             let listeners: Vec<Listener> = {
                 let mut state = ctx.state.borrow_mut();
                 match state.window_listeners.get_mut(name) {
@@ -297,32 +305,49 @@ impl ScriptRuntime {
                 }
             };
             if !listeners.is_empty() {
+                let event = ensure_event(
+                    &mut make_event,
+                    &mut event_obj,
+                    &mut previous_event,
+                    &ctx,
+                    chain[0],
+                    context,
+                );
                 let global: JsValue = context.global_object().into();
-                crate::dom::define_value(&event_obj, "currentTarget", global.clone(), context);
+                crate::dom::define_value(&event, "currentTarget", global.clone(), context);
                 for listener in listeners {
                     any_called = true;
                     if let Err(error) =
                         listener
                             .callback
-                            .call(&global, &[event_obj.clone().into()], context)
+                            .call(&global, &[event.clone().into()], context)
                     {
                         report_js_error(&ctx, context, "event listener", &error);
                     }
-                    if event_ref(&event_obj, &|event| event.stopped_immediate.get()) {
+                    if event_flag(&event_obj, &|event| event.stopped_immediate.get()) {
                         break;
                     }
                 }
             }
         }
 
-        crate::dom::define_value(&event_obj, "currentTarget", JsValue::null(), context);
-        restore_event(context);
+        if let Some(event) = &event_obj {
+            crate::dom::define_value(event, "currentTarget", JsValue::null(), context);
+            // Restore `window.event` to whatever it was before dispatch
+            let window = context.global_object();
+            crate::dom::define_value(
+                &window,
+                "event",
+                previous_event.unwrap_or(JsValue::undefined()),
+                context,
+            );
+        }
 
         // Feed `preventDefault` / `stopPropagation` back into Blitz
-        if event_ref(&event_obj, &|event| event.prevented.get()) {
+        if event_flag(&event_obj, &|event| event.prevented.get()) {
             event_state.prevent_default();
         }
-        if event_ref(&event_obj, &|event| event.stopped.get()) {
+        if event_flag(&event_obj, &|event| event.stopped.get()) {
             event_state.stop_propagation();
         }
         if any_called {
@@ -366,6 +391,19 @@ impl ScriptRuntime {
             }
         };
 
+        // Only construct the event object if someone will observe it
+        // (see dispatch_event_inner).
+        let on_name = JsString::from(format!("on{name}"));
+        let has_on_handler = context
+            .global_object()
+            .get(on_name.clone(), context)
+            .ok()
+            .and_then(|handler| handler.as_object())
+            .is_some_and(|handler| handler.is_callable());
+        if listeners.is_empty() && !has_on_handler {
+            return false;
+        }
+
         let global: JsValue = context.global_object().into();
         let event_obj = create_event(&ctx, name, false, false, &global, context);
         crate::dom::define_value(&event_obj, "currentTarget", global.clone(), context);
@@ -382,8 +420,8 @@ impl ScriptRuntime {
             }
         }
 
-        // `window.onload = ...` style handler
-        let on_name = JsString::from(format!("on{name}"));
+        // `window.onload = ...` style handler (fetched after the listeners
+        // run, so a listener assigning it still takes effect)
         if let Ok(handler) = context.global_object().get(on_name, context) {
             if let Some(handler) = handler.as_object() {
                 if handler.is_callable() {

@@ -31,12 +31,6 @@ const LOOP_LIMIT: u64 = 10_000_000;
 /// setTimeout-based rendering, not for polling loops.
 const VIRTUAL_BUDGET: Duration = Duration::from_secs(10);
 
-/// Shims for APIs real bundles touch at startup but blitz-vibey-script
-/// does not provide yet (measured: angular.dev dies on `performance`,
-/// many sites on `localStorage`). In-memory/no-op semantics are enough
-/// for extraction; they are installed only if missing.
-const PRELUDE: &str = r#"(function(){function S(){var m={};return{getItem:function(k){return k in m?m[k]:null},setItem:function(k,v){m[k]=String(v)},removeItem:function(k){delete m[k]},clear:function(){m={}},key:function(i){return Object.keys(m)[i]||null},get length(){return Object.keys(m).length}}}var g=globalThis;if(!g.localStorage)g.localStorage=S();if(!g.sessionStorage)g.sessionStorage=S();if(!g.performance){var t=Date.now();g.performance={now:function(){return Date.now()-t},timeOrigin:t}}if(!g.matchMedia)g.matchMedia=function(q){return{matches:false,media:q,addEventListener:function(){},removeEventListener:function(){},addListener:function(){},removeListener:function(){},dispatchEvent:function(){return false}}};["IntersectionObserver","MutationObserver","ResizeObserver"].forEach(function(n){if(!g[n])g[n]=function(){return{observe:function(){},unobserve:function(){},disconnect:function(){},takeRecords:function(){return[]}}}});if(!g.requestAnimationFrame){g.requestAnimationFrame=function(cb){return setTimeout(function(){cb(performance.now())},16)};g.cancelAnimationFrame=function(id){clearTimeout(id)}}if(!g.scrollTo)g.scrollTo=function(){};if(!g.Worker)g.Worker=function(){return{postMessage:function(){},terminate:function(){},addEventListener:function(){},removeEventListener:function(){}}}})();"#;
-
 /// Synchronous fetcher for external scripts, module imports and page
 /// `fetch()`: prefetched sources first, then live HTTP through the
 /// shared client (needs a multi-thread Tokio runtime to block on).
@@ -120,9 +114,9 @@ fn run_scripts(doc: &mut ScriptDocument, options: &Options) {
     let started = Instant::now();
     doc.runtime_limits_mut()
         .set_loop_iteration_limit(LOOP_LIMIT);
-    let phase = Instant::now();
-    doc.eval(PRELUDE);
-    log_timing("js prelude", phase.elapsed());
+    // localStorage/performance/matchMedia/observers/Worker shims are a
+    // lazy chunk in the vendored runtime: first access installs them,
+    // pages that touch none pay nothing.
     let phase = Instant::now();
     doc.execute_scripts();
     log_timing("js execute", phase.elapsed());

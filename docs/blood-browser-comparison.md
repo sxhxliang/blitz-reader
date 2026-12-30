@@ -74,3 +74,15 @@ Readability 式评分干净；阮一峰上两者接近，Blood 链接更全。
 4. 风险：Blood 语言 pre-alpha、TLS 未审计（官方明说别放秘密）、
    0.1.x 快速迭代、Windows 实验性。作可选外部工具可以，
    作核心依赖要慎重。
+
+## 复测更新（2026-12-30）
+
+blitz-reader 已接入 Boa 执行 JS（opt-in `js` feature，懒绑定
+fork），并完成三轮优化（细节见 `docs/lightpanda-benchmark.md`
+第三轮）：amiibo 940 页顺序开 JS 为 5.2–5.9s（5.5–6.2ms/页，
+链接 11,235），同条件交错复测 Blood `markdown -j1` 为
+6.6–6.7s（7.0–7.2ms/页）。上文「开 JS 只贵 4.5 倍、CSR 缺口
+靠子进程调 Blood」的结论在顺序抓取这一格已被推翻：本地镜像
+口径下自接 Boa 已更快，且不需要跨页复用上下文。Blood 的完整
+浏览器能力（截图/PDF/CDP、真实站点兼容性）仍是另一物种，
+那部分对照不变。

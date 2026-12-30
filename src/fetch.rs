@@ -306,6 +306,7 @@ pub(crate) struct StylesheetOnlyProvider {
     timeout: Duration,
 }
 
+#[cfg(feature = "js")]
 pub(crate) fn stylesheet_provider(
     client: reqwest::Client,
     options: &Options,

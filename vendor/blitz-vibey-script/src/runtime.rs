@@ -14,7 +14,6 @@ use url::Url;
 
 use crate::fetch::ScriptFetcher;
 use crate::state::{DomCtx, ReadyState};
-use bootstrap::{BOOTSTRAP_JS, LAZY_INSTALL_JS};
 use events::report_js_error;
 use modules::BlitzModuleLoader;
 
@@ -141,22 +140,9 @@ impl ScriptRuntime {
         }
         let __t = std::time::Instant::now();
 
-        let mut runtime = Self {
-            context,
-            ctx,
-            module_loader,
-        };
-
-        // Install JavaScript APIs after the native bindings.
-        runtime.eval_internal(BOOTSTRAP_JS, "<blitz-bootstrap>");
-        if std::env::var_os("BLITZ_READER_TIMING").is_some() {
-            eprintln!(
-                "[timing] bootstrap_js: {:.1}ms",
-                __t.elapsed().as_secs_f64() * 1000.0
-            );
-        }
-        let __t = std::time::Instant::now();
-        runtime.eval_internal(LAZY_INSTALL_JS, "<blitz-lazy>");
+        // Install the lazy JavaScript APIs after the native bindings.
+        // No JS is evaluated here: chunks parse on first access.
+        bootstrap::install_lazy_bindings(&ctx, &mut context);
         if std::env::var_os("BLITZ_READER_TIMING").is_some() {
             eprintln!(
                 "[timing] lazy_install: {:.1}ms",
@@ -164,7 +150,11 @@ impl ScriptRuntime {
             );
         }
 
-        runtime
+        Self {
+            context,
+            ctx,
+            module_loader,
+        }
     }
 
     /// Evaluate a script, logging (but not propagating) any uncaught errors,
