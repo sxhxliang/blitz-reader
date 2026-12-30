@@ -291,3 +291,30 @@ fn hidden_until_js_body_is_recovered() {
         article.markdown
     );
 }
+
+#[test]
+fn xiaohongshu_note_from_initial_state() {
+    let html = r#"<html><head><title>标题 - rednote</title></head><body>
+    <div id="app"></div>
+    <script>window.__INITIAL_STATE__={"note":{"noteDetailMap":{"abc":{"note":{
+      "title":"装 Genius 一个 Markdown 编辑器就行",
+      "desc":"用了都说好\n\n两边对齐\n多列编辑",
+      "time":1793445665000,
+      "user":{"nickname":"Genius"},
+      "tagList":[{"name":"Markdown"}],
+      "imageList":[{"urlDefault":"https://sns-webpic.example.com/a.jpg"}],
+      "extra":undefined
+    }}}}}}</script></body></html>"#;
+    let options = Options {
+        front_matter: true,
+        ..Options::default()
+    };
+    let article = extract_html(html, &options).unwrap();
+    assert_eq!(article.title.as_deref(), Some("装 Genius 一个 Markdown 编辑器就行"));
+    assert_eq!(article.byline.as_deref(), Some("Genius"));
+    assert_eq!(article.site_name.as_deref(), Some("小红书"));
+    assert!(article.markdown.contains("两边对齐"));
+    assert!(article.markdown.contains("![](https://sns-webpic.example.com/a.jpg)"));
+    assert_eq!(article.images.len(), 1);
+    assert!(article.published_at.as_deref().unwrap().ends_with('Z'));
+}

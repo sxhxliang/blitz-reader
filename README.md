@@ -12,6 +12,9 @@
 - **计算后的可见性**：`display:none` 的子树直接丢弃，哪怕隐藏规则写在外部样式表里；
   `visibility:hidden` / `opacity:0` 同样丢弃，但首遍正文不足 200 字时会把这类
   「等 JS 显示」的子树当正文重试（微信文章即如此，`display:none` 模板仍剪掉）；
+  正文根本不进 DOM 的页面走站点专用提取器（小红书/RedNote 笔记从
+  `__INITIAL_STATE__` 取标题/正文/图片，须用 App 分享链接、带
+  `xsec_token`，token 不写入输出）；
 - **布局几何**：180px 宽的栏就是侧边栏、700px 宽的栏就是正文栏，
   不管它的 class 叫什么。
 

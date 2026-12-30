@@ -131,6 +131,11 @@ pub async fn extract_url(url: &str, options: &Options) -> Result<Article, Error>
     };
 
     log_timing("download", download_started.elapsed());
+    if let Some(article) =
+        crate::sites::try_extract(&html, Some(final_url.as_str()), options)
+    {
+        return Ok(article);
+    }
     let base = options
         .base_url
         .as_deref()

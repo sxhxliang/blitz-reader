@@ -39,6 +39,7 @@ mod dom;
 mod markdown;
 mod metadata;
 mod score;
+mod sites;
 
 #[cfg(feature = "fetch")]
 pub(crate) mod fetch;
@@ -203,6 +204,9 @@ impl std::error::Error for Error {}
 /// Extract from an HTML string. External stylesheets are not fetched in this
 /// mode (inline `<style>` still applies); use [`extract_url`] for live pages.
 pub fn extract_html(html: &str, options: &Options) -> Result<Article, Error> {
+    if let Some(article) = sites::try_extract(html, options.base_url.as_deref(), options) {
+        return Ok(article);
+    }
     #[cfg(feature = "js")]
     if options.javascript == JsMode::Always {
         return js::extract_html_js(html, options, None);
@@ -423,7 +427,7 @@ fn yaml_string(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string())
 }
 
-fn front_matter(meta: &metadata::Metadata, source_url: Option<&str>) -> String {
+pub(crate) fn front_matter(meta: &metadata::Metadata, source_url: Option<&str>) -> String {
     let mut out = String::from("---\n");
     let mut field = |key: &str, value: &Option<String>| {
         if let Some(value) = value
