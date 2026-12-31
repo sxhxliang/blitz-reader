@@ -252,6 +252,7 @@ fn escapes_markdown_and_tidies_cjk_spacing() {
     );
 }
 
+#[cfg(feature = "fetch")]
 #[test]
 fn gbk_decoding() {
     // "中文标题" in GBK, with a meta charset declaration.

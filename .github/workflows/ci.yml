@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.features }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        features:
+          - default
+          - no-default
+          - js
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.features }}
+      - name: Test
+        run: |
+          case "${{ matrix.features }}" in
+            default)    cargo test --locked ;;
+            no-default) cargo test --locked --no-default-features ;;
+            js)         cargo test --locked --features js ;;
+          esac
+      - name: Clippy
+        run: |
+          case "${{ matrix.features }}" in
+            default)    cargo clippy --locked --all-targets -- -D warnings ;;
+            no-default) cargo clippy --locked --all-targets --no-default-features -- -D warnings ;;
+            js)         cargo clippy --locked --all-targets --features js -- -D warnings ;;
+          esac

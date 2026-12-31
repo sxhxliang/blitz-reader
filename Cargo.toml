@@ -5,6 +5,10 @@ edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
 description = "Extract the main article content of a web page as Markdown, using the Blitz HTML/CSS engine for parsing, style resolution and layout"
+repository = "https://github.com/sxhxliang/blitz-reader"
+readme = "README.md"
+keywords = ["markdown", "readability", "html", "extraction", "blitz"]
+categories = ["command-line-utilities", "text-processing", "web-programming"]
 
 [lib]
 name = "blitz_reader"
@@ -13,6 +17,18 @@ path = "src/lib.rs"
 [[bin]]
 name = "blitz-reader"
 path = "src/main.rs"
+required-features = ["fetch"]
+
+[[example]]
+name = "bench"
+required-features = ["fetch"]
+
+[[example]]
+name = "crawl_bench"
+required-features = ["fetch"]
+
+[[test]]
+name = "localize"
 required-features = ["fetch"]
 
 [features]
